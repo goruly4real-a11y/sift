@@ -1,0 +1,72 @@
+package app.sift.extract
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.tasks.await
+
+/** Swap for whisper.cpp / Moonshine later. Until then videos/audio rely on OCR, labels and filename. */
+interface Transcriber { suspend fun transcribe(ctx: Context, uri: Uri): String }
+object NoopTranscriber : Transcriber { override suspend fun transcribe(ctx: Context, uri: Uri) = "" }
+
+object Extractors {
+    var transcriber: Transcriber = NoopTranscriber
+    private val ocr by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val labeler by lazy { ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.65f).build()) }
+
+    private suspend fun ocr(bmp: Bitmap): String = ocr.process(InputImage.fromBitmap(bmp, 0)).await().text.trim()
+    private suspend fun labels(bmp: Bitmap): String =
+        labeler.process(InputImage.fromBitmap(bmp, 0)).await().take(6).joinToString(", ") { it.text.lowercase() }
+
+    private fun merge(text: String, labels: String) = buildString {
+        if (text.isNotBlank()) append(text)
+        if (labels.isNotBlank()) append("\n[Visual] ").append(labels)
+    }.trim()
+
+    /** Decode downscaled so a 12MP photo never lands in RAM at full size. */
+    fun decodeScaled(ctx: Context, uri: Uri, max: Int = 1024): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > max * 2 || bounds.outHeight / sample > max * 2) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    }
+
+    /** OCR for text + on-device labels for what's in the picture (works for camera-roll photos with no text). */
+    suspend fun image(ctx: Context, uri: Uri): String {
+        val bmp = decodeScaled(ctx, uri) ?: return ""
+        return try { merge(ocr(bmp), labels(bmp)) } finally { bmp.recycle() }
+    }
+
+    suspend fun video(ctx: Context, uri: Uri): String {
+        val out = StringBuilder()
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, uri)
+            val durMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            for ((i, p) in listOf(0.15, 0.5, 0.85).withIndex()) {
+                val frame = r.getFrameAtTime((durMs * p * 1000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                val small = Bitmap.createScaledBitmap(frame, 512, (512f * frame.height / frame.width).toInt().coerceAtLeast(1), true)
+                frame.recycle()
+                val t = ocr(small)
+                val l = if (i == 1) labels(small) else ""   // label only the middle frame
+                small.recycle()
+                if (t.isNotBlank()) out.append("[On-screen text] ").append(t).append('\n')
+                if (l.isNotBlank()) out.append("[Visual] ").append(l).append('\n')
+            }
+        } catch (_: Exception) {} finally { r.release() }
+        val tr = transcriber.transcribe(ctx, uri)
+        if (tr.isNotBlank()) out.append("[Transcript] ").append(tr)
+        return out.toString().trim()
+    }
+
+    suspend fun audio(ctx: Context, uri: Uri): String = transcriber.transcribe(ctx, uri)
+}

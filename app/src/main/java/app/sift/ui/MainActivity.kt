@@ -1,0 +1,131 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package app.sift.ui
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import app.sift.Config
+import app.sift.ai.ModelStore
+import app.sift.data.AppDb
+import app.sift.data.ItemOps
+import app.sift.work.Pipeline
+import app.sift.work.Scheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Scheduler.schedulePeriodic(this)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8E6BFF), background = Color(0xFF0E0E14),
+                surface = Color(0xFF14141C), secondaryContainer = Color(0xFF2B2B44))) { Surface(Modifier.fillMaxSize()) { Root() } }
+        }
+    }
+
+    @Composable
+    fun Root() {
+        val dao = remember { AppDb.get(this).dao() }
+        val scope = rememberCoroutineScope()
+        var tab by remember { mutableStateOf(0) }
+        var version by remember { mutableStateOf(0) }
+        var rows by remember { mutableStateOf(listOf<app.sift.data.ItemRow>()) }
+        var viewingId by remember { mutableStateOf<Long?>(null) }
+        LaunchedEffect(version) { rows = dao.rows() }
+        val viewing = rows.firstOrNull { it.id == viewingId }
+
+        if (viewing != null) {
+            Viewer(viewing, rows.map { it.folder }.distinct(), onClose = { viewingId = null }, onChanged = { version++ })
+            return
+        }
+        Scaffold(bottomBar = {
+            NavigationBar {
+                listOf("📚" to "Library", "✨" to Config.ASSISTANT, "⚙️" to "Setup").forEachIndexed { i, (ic, label) ->
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(ic) }, label = { Text(label) })
+                }
+            }
+        }) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                when (tab) {
+                    0 -> LibraryScreen(rows, { viewingId = it.id }, { old, new -> scope.launch { ItemOps.renameFolder(this@MainActivity, old, new); version++ } })
+                    1 -> AssistantScreen(rows) { viewingId = it.id }
+                    else -> SetupScreen(rows.size) { version++ }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun SetupScreen(count: Int, onProgress: () -> Unit) {
+        val scope = rememberCoroutineScope()
+        var status by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var mirror by remember { mutableStateOf(Config.mirror(this)) }
+        var camera by remember { mutableStateOf(Config.camera(this)) }
+        val perms = if (Build.VERSION.SDK_INT >= 33)
+            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+        var modelReady by remember { mutableStateOf(ModelStore.llmReady(this@MainActivity)) }
+        // No PC/adb needed: pick the downloaded .task file and the app copies it into its private model folder.
+        val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+            if (u != null) scope.launch {
+                status = "Importing model… (large file, keep the app open)"
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val dest = ModelStore.llmFile(this@MainActivity); val tmp = java.io.File(dest.path + ".part")
+                        contentResolver.openInputStream(u)?.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                        tmp.renameTo(dest)
+                    } catch (_: Exception) { false }
+                }
+                modelReady = ModelStore.llmReady(this@MainActivity)
+                status = if (ok) "Model imported ✓" else "Import failed"
+            }
+        }
+
+        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Setup", style = MaterialTheme.typography.headlineMedium)
+            Text(if (modelReady) "AI model: installed ✓" else "AI model missing — items go to “Unsorted” and ${Config.ASSISTANT} can't chat.")
+            Button(onClick = { pickModel.launch(arrayOf("*/*")) }) { Text(if (modelReady) "Replace AI model file" else "Import AI model (.task file)") }
+            Text("$count items in your library")
+            Button(onClick = { ask.launch(perms) }) { Text("Grant media access") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(camera, { camera = it; Config.setCamera(this@MainActivity, it) }); Spacer(Modifier.width(10.dp)); Text("Include camera roll")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(mirror, { mirror = it; Config.setMirror(this@MainActivity, it) }); Spacer(Modifier.width(10.dp))
+                Text("Also create real folders in storage (uses extra space)")
+            }
+            Button(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    var total = 0
+                    while (true) {
+                        status = "Organizing… $total done"
+                        val n = Pipeline(this@MainActivity).runBatch(5)
+                        total += n; onProgress()
+                        if (n == 0) break
+                    }
+                    status = "Finished: $total new items organized"; busy = false
+                }
+            }) { Text("Organize now") }
+            if (status.isNotBlank()) Text(status)
+            Text("Automatic organizing also runs in the background while the phone is charging and idle.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
