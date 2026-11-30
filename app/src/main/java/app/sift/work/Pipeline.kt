@@ -10,6 +10,7 @@ import app.sift.Config
 import app.sift.ai.*
 import app.sift.data.*
 import app.sift.extract.Extractors
+import app.sift.extract.SherpaTranscriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -31,6 +32,7 @@ class Pipeline(private val ctx: Context) {
         val ready = ModelStore.llmReady(ctx)
         if (ready) LlmHub.acquire()
         val embedder = Embedder(ctx)
+        Extractors.transcriber = SherpaTranscriber
         val classifier = Classifier(if (ready) { p -> LlmHub.generate(ctx, p) } else null)
         // folder -> tag -> count, kept up to date within the batch so the model sees folders created a moment ago
         val tagMap = mutableMapOf<String, MutableMap<String, Int>>()
@@ -55,7 +57,7 @@ class Pipeline(private val ctx: Context) {
                 val m = tagMap.getOrPut(v.folder) { mutableMapOf() }; v.tags.forEach { t -> m[t] = (m[t] ?: 0) + 1 }
                 done++
             }
-        } finally { if (ready) LlmHub.release(); embedder.close() }
+        } finally { if (ready) LlmHub.release(); embedder.close(); SherpaTranscriber.release() }
         done
     }
 

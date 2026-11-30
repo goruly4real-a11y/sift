@@ -2,12 +2,9 @@
 
 Open in Android Studio, sync Gradle, run on a real device (Android 10+).
 
-## Models (not bundled — they're large)
-1. **LLM** (without it, items go to "Unsorted" and the avatar can't chat): download a small MediaPipe `.task` LLM
-   (Gemma 3 1B int4, or a ~0.5B Qwen int4 from the `litert-community` org on Hugging Face), then
-   Setup tab → "Import AI model" and pick the downloaded file (no adb needed).
-2. **Embedder** (optional; hashed fallback otherwise): put a MediaPipe text-embedder `.tflite` at
-   `app/src/main/assets/embedder.tflite`. If you add it later, clear app data so old vectors are rebuilt.
+## Models
+Open the **Setup** tab and tap **Download AI models** (~670 MB, one time, resumable): chat/sorting LLM (Qwen2.5-0.5B),
+search embedder, and Whisper speech model. Nothing is bundled in the APK. Prefer your own LLM? "Import AI model" accepts any MediaPipe `.task` file.
 
 ## What it does
 - Scans photos (incl. camera roll), videos, audio. OCR + on-device image labels + video keyframes -> local LLM.
@@ -19,4 +16,4 @@ Open in Android Studio, sync Gradle, run on a real device (Android 10+).
 - Optional mirror into real folders: <Pictures|Movies|Music>/Sift/<Folder> (toggle in Setup).
 - Background sorting: 5-item chunks, only when charging + idle + enough free RAM. Model freed afterwards.
 
-Status: written, NOT yet compiled or tested on a device.
+Status: v0.3 — speech transcription added (sherpa-onnx whisper tiny.en). Built by GitHub Actions.

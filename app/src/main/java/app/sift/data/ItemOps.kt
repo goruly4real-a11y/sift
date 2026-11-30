@@ -6,6 +6,9 @@ import android.net.Uri
 import android.provider.MediaStore
 import app.sift.Config
 import app.sift.ai.Classifier
+import app.sift.ai.Embedder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The app's own file management. Originals are never touched; only the organized copy + DB change. */
 object ItemOps {
@@ -46,5 +49,21 @@ object ItemOps {
     /** Renaming into an existing folder name merges the two. */
     suspend fun renameFolder(ctx: Context, old: String, new: String) {
         dao(ctx).idsIn(old).forEach { move(ctx, it, new) }
+    }
+
+    /** Forget videos/audio (and their organized copies) so the next Organize run re-analyzes them, e.g. after adding speech. */
+    suspend fun reanalyze(ctx: Context): Int {
+        val d = dao(ctx); val items = d.byTypes(listOf("video", "audio"))
+        items.forEach { it.outputUri?.let { u -> try { ctx.contentResolver.delete(Uri.parse(u), null, null) } catch (_: Exception) {} }; d.hardDelete(it.id) }
+        return items.size
+    }
+
+    /** Rebuild every search vector, e.g. right after the real embedding model is downloaded. */
+    suspend fun reembedAll(ctx: Context): Int = withContext(Dispatchers.Default) {
+        val e = Embedder(ctx); val d = dao(ctx); var n = 0
+        d.all().forEach { m ->
+            d.updateEmbedding(m.id, e.embed("${m.folder}. ${m.summary}. ${m.tags.replace(",", " ")}. ${m.extractedText}".take(1500)).toBlob()); n++
+        }
+        e.close(); n
     }
 }

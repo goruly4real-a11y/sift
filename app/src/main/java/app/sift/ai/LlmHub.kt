@@ -8,6 +8,7 @@ object ModelStore {
     /** adb push model.task /sdcard/Android/data/app.sift/files/llm.task */
     fun llmFile(ctx: Context) = File(ctx.getExternalFilesDir(null), "llm.task")
     fun llmReady(ctx: Context) = llmFile(ctx).exists()
+    fun embedderFile(ctx: Context) = File(ctx.getExternalFilesDir(null), "embedder.tflite")
 }
 
 /** One shared on-device model for the sorter and the chat avatar. Loaded lazily, freed when the last user releases it. */

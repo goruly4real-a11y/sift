@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.sift.Config
 import app.sift.ai.ModelStore
+import app.sift.ai.Models
+import app.sift.extract.SpeechModel
 import app.sift.data.AppDb
 import app.sift.data.ItemOps
 import app.sift.work.Pipeline
@@ -75,6 +77,8 @@ class MainActivity : ComponentActivity() {
         var status by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
         var mirror by remember { mutableStateOf(Config.mirror(this)) }
+        var speechReady by remember { mutableStateOf(SpeechModel.ready(this@MainActivity)) }
+        var embReady by remember { mutableStateOf(Models.embedderReady(this@MainActivity)) }
         var camera by remember { mutableStateOf(Config.camera(this)) }
         val perms = if (Build.VERSION.SDK_INT >= 33)
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
@@ -110,6 +114,35 @@ class MainActivity : ComponentActivity() {
                 Switch(mirror, { mirror = it; Config.setMirror(this@MainActivity, it) }); Spacer(Modifier.width(10.dp))
                 Text("Also create real folders in storage (uses extra space)")
             }
+            if (!(modelReady && speechReady && embReady)) Button(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val hadEmb = Models.embedderReady(this@MainActivity)
+                    val ok = Models.downloadAll(this@MainActivity) { status = it }
+                    modelReady = ModelStore.llmReady(this@MainActivity); speechReady = SpeechModel.ready(this@MainActivity)
+                    embReady = Models.embedderReady(this@MainActivity)
+                    if (ok && !hadEmb) { status = "Updating search index…"; ItemOps.reembedAll(this@MainActivity); onProgress() }
+                    status = if (ok) "All models installed ✓" else "Download interrupted — tap again to resume where it stopped"
+                    busy = false
+                }
+            }) { Text("Download AI models (~670 MB, one time)") }
+            Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
+            if (!speechReady) Button(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val ok = SpeechModel.download(this@MainActivity) { status = it }
+                    speechReady = SpeechModel.ready(this@MainActivity)
+                    status = if (ok) "Speech model installed ✓" else "Download failed — check your connection and retry"
+                    busy = false
+                }
+            }) { Text("Download speech model (~110 MB, one time)") }
+            Button(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val n = ItemOps.reanalyze(this@MainActivity); onProgress()
+                    status = "Reset $n videos/audio — tap Organize now to re-sort them"; busy = false
+                }
+            }) { Text("Re-analyze videos & audio") }
             Button(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {

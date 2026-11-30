@@ -11,6 +11,10 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      - name: Fetch sherpa-onnx (speech) library
+        run: |
+          mkdir -p app/libs
+          curl -fL -o app/libs/sherpa-onnx-1.13.7.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/sherpa-onnx-1.13.7.aar
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:

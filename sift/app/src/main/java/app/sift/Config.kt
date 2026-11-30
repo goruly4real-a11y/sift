@@ -1,0 +1,14 @@
+package app.sift
+
+import android.content.Context
+
+object Config {
+    const val ROOT = "Sift"        // folder name in shared storage; change with the app's new name
+    const val ASSISTANT = "Echo"   // the avatar's name
+    private fun sp(c: Context) = c.getSharedPreferences("cfg", Context.MODE_PRIVATE)
+    fun mirror(c: Context) = sp(c).getBoolean("mirror", true)
+    fun setMirror(c: Context, v: Boolean) = sp(c).edit().putBoolean("mirror", v).apply()
+    fun camera(c: Context) = sp(c).getBoolean("camera", true)
+    fun setCamera(c: Context, v: Boolean) = sp(c).edit().putBoolean("camera", v).apply()
+    fun rootDir(type: String) = when (type) { "image" -> "Pictures"; "video" -> "Movies"; else -> "Music" }
+}

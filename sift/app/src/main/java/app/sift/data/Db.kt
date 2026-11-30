@@ -1,0 +1,67 @@
+package app.sift.data
+
+import android.content.Context
+import androidx.room.*
+import java.nio.ByteBuffer
+
+@Entity(tableName = "media", indices = [Index("sourceUri", unique = true)])
+data class MediaItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sourceUri: String,
+    val type: String,            // image | video | audio
+    val name: String,
+    val folder: String,          // topical collection, e.g. "Recipes"
+    val summary: String,
+    val tags: String,            // comma-separated sub-categories + descriptors, e.g. "dinner,pasta"
+    val extractedText: String,
+    val outputUri: String?,      // organized copy (null when mirroring is off)
+    val embedding: ByteArray?,
+    val deleted: Boolean = false, // tombstone so removed items aren't re-imported
+    val processedAt: Long = System.currentTimeMillis()
+)
+
+/** Lightweight projection for UI lists (no embedding / full text). */
+data class ItemRow(
+    val id: Long, val sourceUri: String, val type: String, val name: String,
+    val folder: String, val summary: String, val tags: String, val outputUri: String?
+) {
+    val uri: String get() = outputUri ?: sourceUri
+    fun tagList(): List<String> = tags.split(',').map { it.trim() }.filter { it.isNotBlank() }
+}
+
+data class FolderCount(val folder: String, val n: Int)
+
+@Dao
+interface MediaDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(item: MediaItem): Long
+    @Query("SELECT COUNT(*) FROM media WHERE sourceUri = :uri") suspend fun exists(uri: String): Int
+    @Query("SELECT * FROM media WHERE deleted = 0") suspend fun all(): List<MediaItem>
+    @Query("SELECT * FROM media WHERE id = :id") suspend fun get(id: Long): MediaItem?
+    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
+    suspend fun rows(): List<ItemRow>
+    @Query("SELECT id FROM media WHERE folder = :f AND deleted = 0") suspend fun idsIn(f: String): List<Long>
+    @Query("SELECT folder, COUNT(*) AS n FROM media WHERE deleted = 0 GROUP BY folder ORDER BY n DESC") suspend fun folders(): List<FolderCount>
+    @Query("SELECT COUNT(*) FROM media WHERE deleted = 0") suspend fun count(): Int
+    @Query("SELECT * FROM media WHERE type IN (:types) AND deleted = 0") suspend fun byTypes(types: List<String>): List<MediaItem>
+    @Query("UPDATE media SET embedding = :e WHERE id = :id") suspend fun updateEmbedding(id: Long, e: ByteArray)
+    @Query("DELETE FROM media WHERE id = :id") suspend fun hardDelete(id: Long)
+    @Query("UPDATE media SET folder = :f WHERE id = :id") suspend fun updateFolder(id: Long, f: String)
+    @Query("UPDATE media SET name = :n WHERE id = :id") suspend fun rename(id: Long, n: String)
+    @Query("UPDATE media SET tags = :t WHERE id = :id") suspend fun updateTags(id: Long, t: String)
+    @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
+}
+
+@Database(entities = [MediaItem::class], version = 2, exportSchema = false)
+abstract class AppDb : RoomDatabase() {
+    abstract fun dao(): MediaDao
+    companion object {
+        @Volatile private var inst: AppDb? = null
+        fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
+            inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
+                .fallbackToDestructiveMigration().build().also { inst = it }
+        }
+    }
+}
+
+fun FloatArray.toBlob(): ByteArray { val b = ByteBuffer.allocate(size * 4); forEach { b.putFloat(it) }; return b.array() }
+fun ByteArray.toFloats(): FloatArray { val b = ByteBuffer.wrap(this); return FloatArray(size / 4) { b.getFloat() } }

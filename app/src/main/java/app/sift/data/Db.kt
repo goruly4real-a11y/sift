@@ -42,6 +42,9 @@ interface MediaDao {
     @Query("SELECT id FROM media WHERE folder = :f AND deleted = 0") suspend fun idsIn(f: String): List<Long>
     @Query("SELECT folder, COUNT(*) AS n FROM media WHERE deleted = 0 GROUP BY folder ORDER BY n DESC") suspend fun folders(): List<FolderCount>
     @Query("SELECT COUNT(*) FROM media WHERE deleted = 0") suspend fun count(): Int
+    @Query("SELECT * FROM media WHERE type IN (:types) AND deleted = 0") suspend fun byTypes(types: List<String>): List<MediaItem>
+    @Query("UPDATE media SET embedding = :e WHERE id = :id") suspend fun updateEmbedding(id: Long, e: ByteArray)
+    @Query("DELETE FROM media WHERE id = :id") suspend fun hardDelete(id: Long)
     @Query("UPDATE media SET folder = :f WHERE id = :id") suspend fun updateFolder(id: Long, f: String)
     @Query("UPDATE media SET name = :n WHERE id = :id") suspend fun rename(id: Long, n: String)
     @Query("UPDATE media SET tags = :t WHERE id = :id") suspend fun updateTags(id: Long, t: String)

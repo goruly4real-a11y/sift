@@ -3,3 +3,5 @@ build/
 *.iml
 local.properties
 .idea/
+app/libs/
+*.apk

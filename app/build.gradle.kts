@@ -7,7 +7,8 @@ plugins {
 android {
     namespace = "app.sift"
     compileSdk = 35
-    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.1" }
+    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.3"
+        ndk { abiFilters += listOf("arm64-v8a") } }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -15,6 +16,8 @@ android {
 }
 dependencies {
     val room = "2.6.1"
+    implementation(files("libs/sherpa-onnx-1.13.7.aar"))   // downloaded by the GitHub workflow
+    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("androidx.room:room-runtime:$room")
     implementation("androidx.room:room-ktx:$room")
     ksp("androidx.room:room-compiler:$room")

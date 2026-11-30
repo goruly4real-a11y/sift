@@ -1,0 +1,120 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package app.sift.ui
+
+import android.media.MediaPlayer
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.sift.data.ItemOps
+import app.sift.data.ItemRow
+import app.sift.extract.Extractors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun Viewer(item: ItemRow, folders: List<String>, onClose: () -> Unit, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var dialog by remember { mutableStateOf("") }
+    BackHandler(onBack = onClose)
+    val uri = Uri.parse(item.uri)
+
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onClose) { Text("← Back") }
+            Text(item.name, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            when (item.type) {
+                "image" -> ZoomImage(uri)
+                "video" -> AndroidView(factory = { c ->
+                    VideoView(c).apply {
+                        setVideoURI(uri)
+                        setMediaController(MediaController(c).also { it.setAnchorView(this) })
+                        setOnPreparedListener { start() }
+                    }
+                }, modifier = Modifier.fillMaxSize())
+                else -> AudioPlayer(uri)
+            }
+        }
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(item.summary, color = Color.White)
+            Text("📁 ${item.folder}", color = Color(0xFFAAAAAA))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(item.tagList()) { AssistChip(onClick = { dialog = "tags" }, label = { Text(it) }) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { dialog = "move" }) { Text("Move") }
+                TextButton(onClick = { dialog = "rename" }) { Text("Rename") }
+                TextButton(onClick = { dialog = "tags" }) { Text("Tags") }
+                TextButton(onClick = { dialog = "delete" }) { Text("Remove", color = Color(0xFFFF6B6B)) }
+            }
+        }
+    }
+
+    when (dialog) {
+        "move" -> FolderPickerDialog(folders.filter { it != item.folder }, { f ->
+            dialog = ""; scope.launch { ItemOps.move(ctx, item.id, f); onChanged() }
+        }, { dialog = "" })
+        "rename" -> TextDialog("Rename file", item.name, { n -> dialog = ""; scope.launch { ItemOps.rename(ctx, item.id, n); onChanged() } }, { dialog = "" })
+        "tags" -> TextDialog("Tags (comma separated)", item.tags.replace(",", ", "), { t ->
+            dialog = ""; scope.launch { ItemOps.setTags(ctx, item.id, t.split(",")); onChanged() }
+        }, { dialog = "" })
+        "delete" -> AlertDialog(onDismissRequest = { dialog = "" }, title = { Text("Remove from library?") },
+            text = { Text("The original file stays untouched. Only the organized copy and its library entry are removed.") },
+            confirmButton = { TextButton(onClick = { dialog = ""; scope.launch { ItemOps.delete(ctx, item.id); onChanged(); onClose() } }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun ZoomImage(uri: Uri) {
+    val ctx = LocalContext.current
+    val bmp by produceState<ImageBitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) { Extractors.decodeScaled(ctx, uri, 2048)?.asImageBitmap() }
+    }
+    var scale by remember { mutableStateOf(1f) }
+    var off by remember { mutableStateOf(Offset.Zero) }
+    bmp?.let {
+        Image(it, null, Modifier.fillMaxSize()
+            .pointerInput(Unit) { detectTransformGestures { _, pan, zoom, _ -> scale = (scale * zoom).coerceIn(1f, 5f); off += pan } }
+            .graphicsLayer(scaleX = scale, scaleY = scale, translationX = off.x, translationY = off.y),
+            contentScale = ContentScale.Fit)
+    } ?: CircularProgressIndicator()
+}
+
+@Composable
+private fun AudioPlayer(uri: Uri) {
+    val ctx = LocalContext.current
+    val mp = remember { MediaPlayer.create(ctx, uri) }
+    var playing by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { mp?.release() } }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("♪", color = Color.White, style = MaterialTheme.typography.displayLarge)
+        Button(onClick = { mp?.let { if (it.isPlaying) { it.pause(); playing = false } else { it.start(); playing = true } } }) {
+            Text(if (playing) "Pause" else "Play")
+        }
+    }
+}

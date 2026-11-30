@@ -3,13 +3,19 @@ package app.sift.ai
 import android.content.Context
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.text.textembedder.TextEmbedder
+import java.io.FileInputStream
+import java.nio.channels.FileChannel
 import kotlin.math.sqrt
 
-/** Uses assets/embedder.tflite if present (MediaPipe text embedder), else a hashed bag-of-words fallback. */
+/** Uses the downloaded embedder model if present (MediaPipe text embedder), else a hashed bag-of-words fallback. */
 class Embedder(ctx: Context) {
     private val mp: TextEmbedder? = try {
-        TextEmbedder.createFromOptions(ctx, TextEmbedder.TextEmbedderOptions.builder()
-            .setBaseOptions(BaseOptions.builder().setModelAssetPath("embedder.tflite").build()).build())
+        val f = ModelStore.embedderFile(ctx)
+        val base = if (f.exists()) {
+            val ch = FileInputStream(f).channel
+            BaseOptions.builder().setModelAssetBuffer(ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size())).build()
+        } else BaseOptions.builder().setModelAssetPath("embedder.tflite").build()
+        TextEmbedder.createFromOptions(ctx, TextEmbedder.TextEmbedderOptions.builder().setBaseOptions(base).build())
     } catch (_: Exception) { null }
 
     fun embed(text: String): FloatArray {
