@@ -26,7 +26,7 @@ class Classifier(private val gen: ((String) -> String)?) {
             return Verdict("Unsorted", name, cleanTags(labels, ""))
         }
         val existing = if (folders.isEmpty()) "none yet" else
-            folders.entries.take(25).joinToString("\n") { "- ${it.key} (tags: ${it.value.take(5).joinToString(", ")})" }
+            folders.entries.take(12).joinToString("\n") { "- ${it.key} (tags: ${it.value.take(3).joinToString(", ")})" }
         val prompt = """
 You organize a phone's media library. Each item goes into ONE topical folder, plus tags.
 - Folder = the specific topic/collection (1-3 words, Title Case). Examples: Recipes, Inspiration Quotes, Coding Tips, Memes, Receipts, Travel, Pets, Workout Ideas, Design Inspiration.
@@ -47,7 +47,7 @@ Example: text "git rebase -i HEAD~3 squash commits" ->
 Now classify this item.
 Type: $type
 File name: $name
-Extracted text: ${text.take(600).ifBlank { "(none)" }}
+Extracted text: ${text.take(400).ifBlank { "(none)" }}
 Reply with ONLY JSON: {"folder":"...","summary":"one sentence","tags":["..."]}
 """.trimIndent()
         return try {

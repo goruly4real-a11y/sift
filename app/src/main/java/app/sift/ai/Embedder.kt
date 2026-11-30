@@ -1,25 +1,34 @@
 package app.sift.ai
 
 import android.content.Context
+import app.sift.Guard
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.text.textembedder.TextEmbedder
 import java.io.FileInputStream
 import java.nio.channels.FileChannel
 import kotlin.math.sqrt
 
-/** Uses the downloaded embedder model if present (MediaPipe text embedder), else a hashed bag-of-words fallback. */
-class Embedder(ctx: Context) {
-    private val mp: TextEmbedder? = try {
-        val f = ModelStore.embedderFile(ctx)
-        val base = if (f.exists()) {
-            val ch = FileInputStream(f).channel
-            BaseOptions.builder().setModelAssetBuffer(ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size())).build()
-        } else BaseOptions.builder().setModelAssetPath("embedder.tflite").build()
-        TextEmbedder.createFromOptions(ctx, TextEmbedder.TextEmbedderOptions.builder().setBaseOptions(base).build())
-    } catch (_: Exception) { null }
+/** Uses the downloaded embedder model if present and healthy, else a hashed bag-of-words fallback. */
+class Embedder(private val ctx: Context) {
+    private val mp: TextEmbedder? =
+        if (!Guard.enabled(ctx, "embedder")) null
+        else Guard.run(ctx, "embedder") {
+            try {
+                val f = ModelStore.embedderFile(ctx)
+                val base = if (f.exists()) {
+                    val ch = FileInputStream(f).channel
+                    BaseOptions.builder().setModelAssetBuffer(ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size())).build()
+                } else BaseOptions.builder().setModelAssetPath("embedder.tflite").build()
+                TextEmbedder.createFromOptions(ctx, TextEmbedder.TextEmbedderOptions.builder().setBaseOptions(base).build())
+            } catch (_: Exception) { null }
+        }
 
     fun embed(text: String): FloatArray {
-        val v = mp?.embed(text)?.embeddingResult()?.embeddings()?.firstOrNull()?.floatEmbedding() ?: hashed(text)
+        val v = mp?.let { m ->
+            Guard.run(ctx, "embedder") {
+                try { m.embed(text).embeddingResult().embeddings().firstOrNull()?.floatEmbedding() } catch (_: Exception) { null }
+            }
+        } ?: hashed(text)
         return normalize(v)
     }
 
@@ -32,7 +41,7 @@ class Embedder(ctx: Context) {
         val n = sqrt(v.sumOf { (it * it).toDouble() }).toFloat().coerceAtLeast(1e-6f)
         return FloatArray(v.size) { v[it] / n }
     }
-    fun close() { mp?.close() }
+    fun close() { try { mp?.close() } catch (_: Exception) {} }
 }
 
 fun cosine(a: FloatArray, b: FloatArray): Float {

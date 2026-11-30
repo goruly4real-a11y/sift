@@ -148,21 +148,24 @@ object SherpaTranscriber : Transcriber {
 
     /** Whisper handles 30 s windows, so long audio is cut up. Capped at 90 s to protect battery. */
     override suspend fun transcribe(ctx: Context, uri: Uri): String = withContext(Dispatchers.Default) {
-        if (!SpeechModel.ready(ctx)) return@withContext ""
-        val pcm = AudioDecoder.decode16k(ctx, uri, 90) ?: return@withContext ""
-        if (pcm.size < 16000) return@withContext ""
-        val r = get(ctx) ?: return@withContext ""
-        val sb = StringBuilder(); var off = 0
-        try {
-            while (off < pcm.size) {
-                val end = min(off + 30 * 16000, pcm.size)
-                val s = r.createStream()
-                s.acceptWaveform(pcm.copyOfRange(off, end), 16000)
-                r.decode(s); sb.append(r.getResult(s).text.trim()).append(' ')
-                s.release(); off = end
+        if (!SpeechModel.ready(ctx) || !app.sift.Guard.enabled(ctx, "speech")) return@withContext ""
+        app.sift.Guard.run(ctx, "speech") {
+            val pcm = AudioDecoder.decode16k(ctx, uri, 90)
+            val r = if (pcm != null && pcm.size >= 16000) get(ctx) else null
+            if (pcm == null || r == null) "" else {
+                val sb = StringBuilder(); var off = 0
+                try {
+                    while (off < pcm.size) {
+                        val end = min(off + 30 * 16000, pcm.size)
+                        val st = r.createStream()
+                        st.acceptWaveform(pcm.copyOfRange(off, end), 16000)
+                        r.decode(st); sb.append(r.getResult(st).text.trim()).append(' ')
+                        st.release(); off = end
+                    }
+                } catch (_: Exception) {}
+                sb.toString().trim()
             }
-        } catch (_: Exception) {}
-        sb.toString().trim()
+        }
     }
 
     /** Free the model's RAM after each batch. */

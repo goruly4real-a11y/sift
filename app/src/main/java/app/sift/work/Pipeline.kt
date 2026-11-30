@@ -29,7 +29,7 @@ class Pipeline(private val ctx: Context) {
 
     /** Process up to [limit] new items. Returns how many were done. */
     suspend fun runBatch(limit: Int, ignoreMemoryGuard: Boolean = false): Int = withContext(Dispatchers.Default) {
-        val ready = ModelStore.llmReady(ctx)
+        val ready = ModelStore.llmReady(ctx) && app.sift.Guard.enabled(ctx, "llm")
         if (ready) LlmHub.acquire()
         val embedder = Embedder(ctx)
         Extractors.transcriber = SherpaTranscriber

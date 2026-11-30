@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 
 class OrganizeWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
     override suspend fun doWork(): Result {
+        app.sift.Guard.onLaunch(applicationContext)
         if (!MemoryGuard.ok(applicationContext)) return Result.retry()
         val n = Pipeline(applicationContext).runBatch(limit = 5)
         if (n > 0) Scheduler.enqueueNext(applicationContext)   // small resumable chunks

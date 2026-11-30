@@ -18,6 +18,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.sift.Config
+import app.sift.Diagnostics
+import app.sift.Guard
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import app.sift.ai.ModelStore
 import app.sift.ai.Models
 import app.sift.extract.SpeechModel
@@ -32,6 +37,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Guard.installCrashHandler(this); Guard.onLaunch(this)
         Scheduler.schedulePeriodic(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8E6BFF), background = Color(0xFF0E0E14),
@@ -79,6 +85,8 @@ class MainActivity : ComponentActivity() {
         var mirror by remember { mutableStateOf(Config.mirror(this)) }
         var speechReady by remember { mutableStateOf(SpeechModel.ready(this@MainActivity)) }
         var embReady by remember { mutableStateOf(Models.embedderReady(this@MainActivity)) }
+        var report by remember { mutableStateOf<String?>(null) }
+        var off by remember { mutableStateOf(Guard.offList(this@MainActivity)) }
         var camera by remember { mutableStateOf(Config.camera(this)) }
         val perms = if (Build.VERSION.SDK_INT >= 33)
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
@@ -157,6 +165,12 @@ class MainActivity : ComponentActivity() {
                 }
             }) { Text("Organize now") }
             if (status.isNotBlank()) Text(status)
+            if (off.isNotEmpty()) Text("⚠ Switched off after a crash: ${off.joinToString()}. The app keeps working without it.", color = Color(0xFFFFB347))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { report = Diagnostics.report(this@MainActivity) }) { Text("Crash report") }
+                OutlinedButton(onClick = { Guard.reenable(this@MainActivity); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
+            }
+            report?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) } }
             Text("Automatic organizing also runs in the background while the phone is charging and idle.",
                 style = MaterialTheme.typography.bodySmall)
         }

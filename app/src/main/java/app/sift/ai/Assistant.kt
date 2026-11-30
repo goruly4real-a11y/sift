@@ -20,17 +20,19 @@ class Assistant(private val ctx: Context) {
         folders.filter { ql.contains(it.folder.lowercase().removeSuffix("s")) }.forEach { f ->
             dao.idsIn(f.folder).take(4).forEach { id -> if (hits.none { it.id == id }) dao.get(id)?.let { hits += it } }
         }
-        val items = hits.take(8)
-        if (!ModelStore.llmReady(ctx)) return@withContext Answer(
-            if (items.isEmpty()) "Your library is empty — run Organize first." else
-                "My AI model isn't installed yet, but these are the closest matches:", items.take(4).map { it.id })
+        val items = hits.take(6)
+        if (!ModelStore.llmReady(ctx) || !app.sift.Guard.enabled(ctx, "llm")) return@withContext Answer(
+            if (items.isEmpty()) "Your library is empty — run Organize first." else if (!ModelStore.llmReady(ctx))
+                "My AI model isn't installed yet, but these are the closest matches:" else
+                "My AI model crashed on this phone and was switched off (see Setup → Diagnostics). Closest matches meanwhile:",
+            items.take(4).map { it.id })
 
         val name = Config.ASSISTANT
-        val stats = "${dao.count()} items. Folders: " + folders.take(30).joinToString(", ") { "${it.folder} (${it.n})" }
+        val stats = "${dao.count()} items. Folders: " + folders.take(12).joinToString(", ") { "${it.folder} (${it.n})" }
         val list = items.mapIndexed { i, m ->
-            "[${i + 1}] ${m.type} | ${m.folder} | tags: ${m.tags} | ${m.name} | ${m.summary} | text: ${m.extractedText.take(160).replace('\n', ' ')}"
+            "[${i + 1}] ${m.type} | ${m.folder} | tags: ${m.tags} | ${m.name} | ${m.summary} | text: ${m.extractedText.take(100).replace('\n', ' ')}"
         }.joinToString("\n")
-        val chat = history.takeLast(4).joinToString("\n") { (u, t) -> (if (u) "User: " else "$name: ") + t.take(300) }
+        val chat = history.takeLast(2).joinToString("\n") { (u, t) -> (if (u) "User: " else "$name: ") + t.take(200) }
         val prompt = """
 You are $name, a friendly AI avatar living on the user's phone. Answer using ONLY the library info below. Max 3 short sentences. When you mention an item, add its number like [2]. If nothing matches, say you couldn't find it.
 LIBRARY: $stats

@@ -1,11 +1,11 @@
 package app.sift.ai
 
 import android.content.Context
+import app.sift.Guard
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import java.io.File
 
 object ModelStore {
-    /** adb push model.task /sdcard/Android/data/app.sift/files/llm.task */
     fun llmFile(ctx: Context) = File(ctx.getExternalFilesDir(null), "llm.task")
     fun llmReady(ctx: Context) = llmFile(ctx).exists()
     fun embedderFile(ctx: Context) = File(ctx.getExternalFilesDir(null), "embedder.tflite")
@@ -22,19 +22,25 @@ object LlmHub {
 
     fun release() {
         val zero = synchronized(refLock) { refs = (refs - 1).coerceAtLeast(0); refs == 0 }
-        if (zero) Thread {   // don't block the UI thread while a generation finishes
-            synchronized(engineLock) { if (synchronized(refLock) { refs == 0 }) { engine?.close(); engine = null } }
+        if (zero) Thread {
+            synchronized(engineLock) { if (synchronized(refLock) { refs == 0 }) { try { engine?.close() } catch (_: Exception) {}; engine = null } }
         }.start()
     }
 
+    /** Qwen2.5 instruct format (the default downloaded model). */
+    private fun wrap(p: String) = "<|im_start|>system\nYou are a precise assistant.<|im_end|>\n<|im_start|>user\n$p<|im_end|>\n<|im_start|>assistant\n"
+
     fun generate(ctx: Context, prompt: String): String = synchronized(engineLock) {
-        val e = engine ?: LlmInference.createFromOptions(
-            ctx.applicationContext,
-            LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(ModelStore.llmFile(ctx).absolutePath)
-                .setMaxTokens(1024)
-                .build()
-        ).also { engine = it }
-        e.generateResponse(prompt)
+        if (!Guard.enabled(ctx, "llm")) throw IllegalStateException("AI model is switched off after a crash (Setup → Diagnostics)")
+        Guard.run(ctx, "llm") {
+            val e = engine ?: LlmInference.createFromOptions(
+                ctx.applicationContext,
+                LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(ModelStore.llmFile(ctx).absolutePath)
+                    .setMaxTokens(1280)       // matches the model's 1280-token context; prompt + answer must fit
+                    .build()
+            ).also { engine = it }
+            e.generateResponse(wrap(prompt)).replace("<|im_end|>", "").trim()
+        }
     }
 }
