@@ -16,7 +16,7 @@ class Classifier(private val gen: ((String) -> String)?) {
 
         fun cleanTags(list: List<String>, folder: String): List<String> =
             list.map { it.lowercase().replace(Regex("[^a-z0-9 -]"), "").trim() }
-                .filter { it.isNotBlank() && it != folder.lowercase() }.distinct().take(6)
+                .filter { it.isNotBlank() && it != folder.lowercase() }.distinct().take(10)
     }
 
     /** [folders] = existing folder -> its most common tags, so the model reuses what's already there. */
@@ -32,7 +32,8 @@ You organize a phone's media library. Each item goes into ONE topical folder, pl
 - Folder = the specific topic/collection (1-3 words, Title Case). Examples: Recipes, Inspiration Quotes, Coding Tips, Memes, Receipts, Travel, Pets, Workout Ideas, Design Inspiration.
 - NEVER use generic folders like Images, Videos, Audio, Photos, Downloads, Screenshots, Media.
 - Tags = 3-6 lowercase words. Put the sub-category FIRST (e.g. in Recipes: dinner, snack, dessert), then descriptors.
-- Strongly prefer an existing folder and its tags. Only create a new folder if nothing fits.
+- Strongly prefer an existing folder, but ONLY if the extracted text clearly belongs there.
+- Use ONLY the extracted text below. If it does not clearly show a topic, answer folder "Unsorted". Never guess.
 
 Existing folders:
 $existing
@@ -43,6 +44,9 @@ Example: text "Discipline is choosing what you want most over what you want now"
 {"folder":"Inspiration Quotes","summary":"Quote about discipline","tags":["discipline","motivation"]}
 Example: text "git rebase -i HEAD~3 squash commits" ->
 {"folder":"Coding Tips","summary":"Git interactive rebase tip","tags":["git","terminal"]}
+
+Example: text "ok see you tomorrow" ->
+{"folder":"Unsorted","summary":"Short chat message","tags":[]}
 
 Now classify this item.
 Type: $type

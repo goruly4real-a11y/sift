@@ -2,6 +2,8 @@ package app.sift.data
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.nio.ByteBuffer
 
 @Entity(tableName = "media", indices = [Index("sourceUri", unique = true)])
@@ -17,13 +19,17 @@ data class MediaItem(
     val outputUri: String?,      // organized copy (null when mirroring is off)
     val embedding: ByteArray?,
     val deleted: Boolean = false, // tombstone so removed items aren't re-imported
+    val takenAt: Long = 0,        // when the media was taken/saved (ms)
+    val seriesId: Long? = null,   // items saved together (e.g. slideshow screenshots) share one id
+    val seriesTitle: String? = null,
     val processedAt: Long = System.currentTimeMillis()
 )
 
 /** Lightweight projection for UI lists (no embedding / full text). */
 data class ItemRow(
     val id: Long, val sourceUri: String, val type: String, val name: String,
-    val folder: String, val summary: String, val tags: String, val outputUri: String?
+    val folder: String, val summary: String, val tags: String, val outputUri: String?,
+    val takenAt: Long, val seriesId: Long?, val seriesTitle: String?
 ) {
     val uri: String get() = outputUri ?: sourceUri
     fun tagList(): List<String> = tags.split(',').map { it.trim() }.filter { it.isNotBlank() }
@@ -37,7 +43,7 @@ interface MediaDao {
     @Query("SELECT COUNT(*) FROM media WHERE sourceUri = :uri") suspend fun exists(uri: String): Int
     @Query("SELECT * FROM media WHERE deleted = 0") suspend fun all(): List<MediaItem>
     @Query("SELECT * FROM media WHERE id = :id") suspend fun get(id: Long): MediaItem?
-    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
+    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri, takenAt, seriesId, seriesTitle FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
     suspend fun rows(): List<ItemRow>
     @Query("SELECT id FROM media WHERE folder = :f AND deleted = 0") suspend fun idsIn(f: String): List<Long>
     @Query("SELECT folder, COUNT(*) AS n FROM media WHERE deleted = 0 GROUP BY folder ORDER BY n DESC") suspend fun folders(): List<FolderCount>
@@ -45,21 +51,33 @@ interface MediaDao {
     @Query("SELECT * FROM media WHERE type IN (:types) AND deleted = 0") suspend fun byTypes(types: List<String>): List<MediaItem>
     @Query("UPDATE media SET embedding = :e WHERE id = :id") suspend fun updateEmbedding(id: Long, e: ByteArray)
     @Query("DELETE FROM media WHERE id = :id") suspend fun hardDelete(id: Long)
+    @Query("SELECT * FROM media WHERE deleted = 0 AND type = :type AND takenAt > 0 AND takenAt BETWEEN :a AND :b") suspend fun near(type: String, a: Long, b: Long): List<MediaItem>
+    @Query("UPDATE media SET seriesId = :sid, seriesTitle = :t WHERE id = :id") suspend fun setSeries(id: Long, sid: Long, t: String?)
+    @Query("UPDATE media SET seriesId = :new WHERE seriesId = :old") suspend fun mergeSeries(old: Long, new: Long)
+    @Query("SELECT id FROM media WHERE seriesId = :sid AND deleted = 0") suspend fun idsInSeries(sid: Long): List<Long>
     @Query("UPDATE media SET folder = :f WHERE id = :id") suspend fun updateFolder(id: Long, f: String)
     @Query("UPDATE media SET name = :n WHERE id = :id") suspend fun rename(id: Long, n: String)
     @Query("UPDATE media SET tags = :t WHERE id = :id") suspend fun updateTags(id: Long, t: String)
     @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
 }
 
-@Database(entities = [MediaItem::class], version = 2, exportSchema = false)
+@Database(entities = [MediaItem::class], version = 3, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): MediaDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
-                .fallbackToDestructiveMigration().build().also { inst = it }
+                .addMigrations(MIGRATION_2_3).fallbackToDestructiveMigration().build().also { inst = it }
         }
+    }
+}
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE media ADD COLUMN takenAt INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE media ADD COLUMN seriesId INTEGER")
+        db.execSQL("ALTER TABLE media ADD COLUMN seriesTitle TEXT")
     }
 }
 

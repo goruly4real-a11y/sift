@@ -21,6 +21,7 @@ class Assistant(private val ctx: Context) {
             dao.idsIn(f.folder).take(4).forEach { id -> if (hits.none { it.id == id }) dao.get(id)?.let { hits += it } }
         }
         val items = hits.take(6)
+        val setSize = dao.rows().filter { it.seriesId != null }.groupingBy { it.seriesId!! }.eachCount()
         if (!ModelStore.llmReady(ctx) || !app.sift.Guard.enabled(ctx, "llm")) return@withContext Answer(
             if (items.isEmpty()) "Your library is empty — run Organize first." else if (!ModelStore.llmReady(ctx))
                 "My AI model isn't installed yet, but these are the closest matches:" else
@@ -30,7 +31,7 @@ class Assistant(private val ctx: Context) {
         val name = Config.ASSISTANT
         val stats = "${dao.count()} items. Folders: " + folders.take(12).joinToString(", ") { "${it.folder} (${it.n})" }
         val list = items.mapIndexed { i, m ->
-            "[${i + 1}] ${m.type} | ${m.folder} | tags: ${m.tags} | ${m.name} | ${m.summary} | text: ${m.extractedText.take(100).replace('\n', ' ')}"
+            "[${i + 1}] ${m.type} | ${m.folder} | tags: ${m.tags} | ${m.name} | ${m.summary}" + (m.seriesId?.let { " | set: ${m.seriesTitle} (${setSize[it] ?: 1} images)" } ?: "") + " | text: ${m.extractedText.take(100).replace('\n', ' ')}"
         }.joinToString("\n")
         val chat = history.takeLast(2).joinToString("\n") { (u, t) -> (if (u) "User: " else "$name: ") + t.take(200) }
         val prompt = """

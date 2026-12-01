@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,26 +20,35 @@ import app.sift.ai.Searcher
 import app.sift.data.ItemRow
 import kotlinx.coroutines.launch
 
-/** Folders are topics (Recipes). Sub-categories are tags (dinner, snack) — one tap filters, no nested folders. */
+/**
+ * Folders are topics (Social Media). Sub-categories are tags (account, instagram, @name) — one tap filters, no nested folders.
+ * Pictures saved together (slideshow steps) appear as ONE stacked tile; tap it to open the set in order.
+ */
 @Composable
-fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow) -> Unit, onRenameFolder: (String, String) -> Unit) {
+fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow, List<ItemRow>) -> Unit, onRenameFolder: (String, String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var folder by remember { mutableStateOf<String?>(null) }
     var tag by remember { mutableStateOf<String?>(null) }
+    var seriesOpen by remember { mutableStateOf<Long?>(null) }
     var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<ItemRow>?>(null) }
     var renaming by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = folder != null || tag != null || hits != null) {
-        if (hits != null) hits = null else if (tag != null) tag = null else folder = null
+    BackHandler(enabled = folder != null || tag != null || hits != null || seriesOpen != null) {
+        if (hits != null) hits = null else if (seriesOpen != null) seriesOpen = null else if (tag != null) tag = null else folder = null
     }
 
     val scoped = rows.filter { folder == null || it.folder == folder }
-    val tagCounts = scoped.flatMap { it.tagList() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(24)
-    val shown = hits ?: scoped.filter { tag == null || tag in it.tagList() }
+    val tagCounts = scoped.flatMap { it.tagList() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(30)
+    val seriesCounts = rows.filter { it.seriesId != null }.groupingBy { it.seriesId!! }.eachCount()
+    val seen = HashSet<Long>()
+    val collapsed = scoped.filter { (tag == null || tag in it.tagList()) && (it.seriesId == null || seen.add(it.seriesId)) }
+    val seriesItems = seriesOpen?.let { sid -> rows.filter { it.seriesId == sid }.sortedBy { it.takenAt } }
+    val shown = hits ?: seriesItems ?: collapsed
     val folders = rows.groupBy { it.folder }.entries.sortedByDescending { it.value.size }
     val full = { GridItemSpan(6) }
+    val atRoot = folder == null && tag == null && hits == null && seriesOpen == null
 
     LazyVerticalGrid(GridCells.Fixed(6), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -52,19 +62,26 @@ fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow) -> Unit, onRenameFolder
                         scope.launch {
                             val s = Searcher(ctx); val found = s.search(query, 30); s.close()
                             val byId = rows.associateBy { it.id }
-                            hits = found.mapNotNull { byId[it.id] }
+                            seriesOpen = null; hits = found.mapNotNull { byId[it.id] }
                         }
                     }) { Text("Find") }
                 })
         }
-        if (folder != null) item(span = { full() }) {
+        if (folder != null && seriesOpen == null) item(span = { full() }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { folder = null; tag = null }) { Text("← All") }
                 Text(folder!!, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { renaming = true }) { Text("Rename") }
             }
         }
-        if (hits == null && tagCounts.isNotEmpty()) item(span = { full() }) {
+        if (seriesOpen != null) item(span = { full() }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { seriesOpen = null }) { Text("← Back") }
+                Text("Set: ${seriesItems?.firstOrNull()?.seriesTitle ?: ""} (${seriesItems?.size ?: 0})",
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            }
+        }
+        if (hits == null && seriesOpen == null && tagCounts.isNotEmpty()) item(span = { full() }) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(tagCounts) { e ->
                     FilterChip(selected = tag == e.key, onClick = { tag = if (tag == e.key) null else e.key },
@@ -73,9 +90,9 @@ fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow) -> Unit, onRenameFolder
             }
         }
         if (rows.isEmpty()) item(span = { full() }) {
-            Text("Nothing organized yet. Go to Setup → grant access → Organize now.", Modifier.padding(24.dp))
+            Text("Nothing organized yet. Go to Setup → Organize now.", Modifier.padding(24.dp))
         }
-        if (folder == null && tag == null && hits == null && rows.isNotEmpty()) {
+        if (atRoot && rows.isNotEmpty()) {
             item(span = { full() }) { Text("Folders", style = MaterialTheme.typography.titleMedium) }
             items(folders, span = { GridItemSpan(3) }) { (name, list) ->
                 Box(Modifier.fillMaxWidth().aspectRatio(1.5f).clickable { folder = name; tag = null }) {
@@ -87,7 +104,7 @@ fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow) -> Unit, onRenameFolder
                 }
             }
         }
-        if (rows.isNotEmpty()) item(span = { full() }) {
+        if (rows.isNotEmpty() && seriesOpen == null) item(span = { full() }) {
             Text(when {
                 hits != null -> "Results (${hits!!.size})"
                 tag != null -> "#$tag"
@@ -95,8 +112,15 @@ fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow) -> Unit, onRenameFolder
                 else -> "Everything"
             }, style = MaterialTheme.typography.titleMedium)
         }
-        items(if (folder == null && tag == null && hits == null) rows else shown, key = { it.id }, span = { GridItemSpan(2) }) { r ->
-            Thumb(r.uri, r.type, Modifier.fillMaxWidth().aspectRatio(1f).clickable { onOpen(r) })
+        items(shown, key = { it.id }, span = { GridItemSpan(2) }) { r ->
+            val isStack = r.seriesId != null && seriesOpen == null && hits == null
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable {
+                if (isStack) seriesOpen = r.seriesId else onOpen(r, shown)
+            }) {
+                Thumb(r.uri, r.type, Modifier.fillMaxSize())
+                if (isStack) Text("▤ ${seriesCounts[r.seriesId] ?: 1}", color = Color.White, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+            }
         }
     }
 

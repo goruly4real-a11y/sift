@@ -46,6 +46,8 @@ object ItemOps {
         dao(ctx).softDelete(id)
     }
 
+    suspend fun moveSeries(ctx: Context, seriesId: Long, newFolder: String) { dao(ctx).idsInSeries(seriesId).forEach { move(ctx, it, newFolder) } }
+
     /** Renaming into an existing folder name merges the two. */
     suspend fun renameFolder(ctx: Context, old: String, new: String) {
         dao(ctx).idsIn(old).forEach { move(ctx, it, new) }
@@ -53,7 +55,7 @@ object ItemOps {
 
     /** Forget videos/audio (and their organized copies) so the next Organize run re-analyzes them, e.g. after adding speech. */
     suspend fun reanalyze(ctx: Context): Int {
-        val d = dao(ctx); val items = d.byTypes(listOf("video", "audio"))
+        val d = dao(ctx); val items = d.byTypes(listOf("image", "video", "audio"))
         items.forEach { it.outputUri?.let { u -> try { ctx.contentResolver.delete(Uri.parse(u), null, null) } catch (_: Exception) {} }; d.hardDelete(it.id) }
         return items.size
     }

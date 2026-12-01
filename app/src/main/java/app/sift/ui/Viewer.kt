@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun Viewer(item: ItemRow, folders: List<String>, onClose: () -> Unit, onChanged: () -> Unit) {
+fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavigate: (ItemRow) -> Unit, onClose: () -> Unit, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf("") }
@@ -61,12 +61,19 @@ fun Viewer(item: ItemRow, folders: List<String>, onClose: () -> Unit, onChanged:
         }
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.summary, color = Color.White)
-            Text("📁 ${item.folder}", color = Color(0xFFAAAAAA))
+            Text("📁 ${item.folder}" + (item.seriesTitle?.let { "   ▤ Set: $it" } ?: ""), color = Color(0xFFAAAAAA))
+            val idx = siblings.indexOfFirst { it.id == item.id }
+            if (siblings.size > 1 && idx >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = idx > 0, onClick = { onNavigate(siblings[idx - 1]) }) { Text("‹ Prev") }
+                Text("${idx + 1} / ${siblings.size}", color = Color.White)
+                TextButton(enabled = idx < siblings.size - 1, onClick = { onNavigate(siblings[idx + 1]) }) { Text("Next ›") }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(item.tagList()) { AssistChip(onClick = { dialog = "tags" }, label = { Text(it) }) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { dialog = "move" }) { Text("Move") }
+                if (item.seriesId != null) TextButton(onClick = { dialog = "moveset" }) { Text("Move set") }
                 TextButton(onClick = { dialog = "rename" }) { Text("Rename") }
                 TextButton(onClick = { dialog = "tags" }) { Text("Tags") }
                 TextButton(onClick = { dialog = "delete" }) { Text("Remove", color = Color(0xFFFF6B6B)) }
@@ -77,6 +84,9 @@ fun Viewer(item: ItemRow, folders: List<String>, onClose: () -> Unit, onChanged:
     when (dialog) {
         "move" -> FolderPickerDialog(folders.filter { it != item.folder }, { f ->
             dialog = ""; scope.launch { ItemOps.move(ctx, item.id, f); onChanged() }
+        }, { dialog = "" })
+        "moveset" -> FolderPickerDialog(folders.filter { it != item.folder }, { f ->
+            dialog = ""; scope.launch { item.seriesId?.let { ItemOps.moveSeries(ctx, it, f) }; onChanged() }
         }, { dialog = "" })
         "rename" -> TextDialog("Rename file", item.name, { n -> dialog = ""; scope.launch { ItemOps.rename(ctx, item.id, n); onChanged() } }, { dialog = "" })
         "tags" -> TextDialog("Tags (comma separated)", item.tags.replace(",", ", "), { t ->

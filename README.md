@@ -7,6 +7,8 @@ Open the **Setup** tab and tap **Download AI models** (~670 MB, one time, resuma
 search embedder, and Whisper speech model. Nothing is bundled in the APK. Prefer your own LLM? "Import AI model" accepts any MediaPipe `.task` file.
 
 ## What it does
+- Tags are rich: platform (instagram), account/profile/post, @handles, salient words, file-name hints.
+- Pictures saved seconds apart that look alike (slideshow steps) become one **set**: one stacked tile, opens in order, searchable by shared tags.
 - Scans photos (incl. camera roll), videos, audio. OCR + on-device image labels + video keyframes -> local LLM.
 - Folders are TOPICS the LLM invents and reuses (Recipes, Inspiration Quotes, Coding Tips…). Generic names are banned.
 - Sub-categories are TAGS (dinner, snack…) — filter chips, no nested folders. Tags also work across all folders.

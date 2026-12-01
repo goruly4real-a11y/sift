@@ -23,6 +23,8 @@ class Embedder(private val ctx: Context) {
             } catch (_: Exception) { null }
         }
 
+    val isReal: Boolean get() = mp != null
+
     fun embed(text: String): FloatArray {
         val v = mp?.let { m ->
             Guard.run(ctx, "embedder") {

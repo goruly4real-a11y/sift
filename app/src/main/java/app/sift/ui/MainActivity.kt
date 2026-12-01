@@ -28,7 +28,7 @@ import app.sift.ai.Models
 import app.sift.extract.SpeechModel
 import app.sift.data.AppDb
 import app.sift.data.ItemOps
-import app.sift.work.Pipeline
+import androidx.work.WorkManager
 import app.sift.work.Scheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,11 +53,14 @@ class MainActivity : ComponentActivity() {
         var version by remember { mutableStateOf(0) }
         var rows by remember { mutableStateOf(listOf<app.sift.data.ItemRow>()) }
         var viewingId by remember { mutableStateOf<Long?>(null) }
+        var viewingList by remember { mutableStateOf(listOf<app.sift.data.ItemRow>()) }
         LaunchedEffect(version) { rows = dao.rows() }
         val viewing = rows.firstOrNull { it.id == viewingId }
 
         if (viewing != null) {
-            Viewer(viewing, rows.map { it.folder }.distinct(), onClose = { viewingId = null }, onChanged = { version++ })
+            val alive = rows.associateBy { it.id }
+            Viewer(viewing, rows.map { it.folder }.distinct(), viewingList.mapNotNull { alive[it.id] }, { viewingId = it.id },
+                onClose = { viewingId = null }, onChanged = { version++ })
             return
         }
         Scaffold(bottomBar = {
@@ -69,8 +72,8 @@ class MainActivity : ComponentActivity() {
         }) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (tab) {
-                    0 -> LibraryScreen(rows, { viewingId = it.id }, { old, new -> scope.launch { ItemOps.renameFolder(this@MainActivity, old, new); version++ } })
-                    1 -> AssistantScreen(rows) { viewingId = it.id }
+                    0 -> LibraryScreen(rows, { r, list -> viewingId = r.id; viewingList = list }, { old, new -> scope.launch { ItemOps.renameFolder(this@MainActivity, old, new); version++ } })
+                    1 -> AssistantScreen(rows) { viewingId = it.id; viewingList = listOf(it) }
                     else -> SetupScreen(rows.size) { version++ }
                 }
             }
@@ -87,6 +90,13 @@ class MainActivity : ComponentActivity() {
         var embReady by remember { mutableStateOf(Models.embedderReady(this@MainActivity)) }
         var report by remember { mutableStateOf<String?>(null) }
         var off by remember { mutableStateOf(Guard.offList(this@MainActivity)) }
+        val wm = remember { WorkManager.getInstance(this@MainActivity) }
+        val infos by wm.getWorkInfosForUniqueWorkFlow(Scheduler.MANUAL).collectAsState(initial = emptyList())
+        val job = infos.lastOrNull()
+        val running = job != null && !job.state.isFinished
+        val doneN = (if (running) job?.progress else job?.outputData)?.getInt("done", 0) ?: 0
+        LaunchedEffect(doneN, running) { onProgress() }
+        val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         var camera by remember { mutableStateOf(Config.camera(this)) }
         val perms = if (Build.VERSION.SDK_INT >= 33)
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
@@ -122,7 +132,7 @@ class MainActivity : ComponentActivity() {
                 Switch(mirror, { mirror = it; Config.setMirror(this@MainActivity, it) }); Spacer(Modifier.width(10.dp))
                 Text("Also create real folders in storage (uses extra space)")
             }
-            if (!(modelReady && speechReady && embReady)) Button(enabled = !busy, onClick = {
+            if (!(modelReady && speechReady && embReady)) Button(enabled = !busy && !running, onClick = {
                 busy = true
                 scope.launch {
                     val hadEmb = Models.embedderReady(this@MainActivity)
@@ -135,7 +145,7 @@ class MainActivity : ComponentActivity() {
                 }
             }) { Text("Download AI models (~670 MB, one time)") }
             Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
-            if (!speechReady) Button(enabled = !busy, onClick = {
+            if (!speechReady) Button(enabled = !busy && !running, onClick = {
                 busy = true
                 scope.launch {
                     val ok = SpeechModel.download(this@MainActivity) { status = it }
@@ -144,26 +154,23 @@ class MainActivity : ComponentActivity() {
                     busy = false
                 }
             }) { Text("Download speech model (~110 MB, one time)") }
-            Button(enabled = !busy, onClick = {
+            Button(enabled = !busy && !running, onClick = {
                 busy = true
                 scope.launch {
                     val n = ItemOps.reanalyze(this@MainActivity); onProgress()
-                    status = "Reset $n videos/audio — tap Organize now to re-sort them"; busy = false
+                    status = "Reset $n items — tap Organize now to sort them again"; busy = false
                 }
-            }) { Text("Re-analyze videos & audio") }
-            Button(enabled = !busy, onClick = {
-                busy = true
-                scope.launch {
-                    var total = 0
-                    while (true) {
-                        status = "Organizing… $total done"
-                        val n = Pipeline(this@MainActivity).runBatch(5)
-                        total += n; onProgress()
-                        if (n == 0) break
-                    }
-                    status = "Finished: $total new items organized"; busy = false
-                }
-            }) { Text("Organize now") }
+            }) { Text("Re-sort everything (resets folders & manual edits)") }
+            if (running) {
+                Text("Organizing in the background… $doneN done. You can leave this screen or close the app.")
+                OutlinedButton(onClick = { Scheduler.stopManual(this@MainActivity) }) { Text("Stop") }
+            } else {
+                Button(enabled = !busy && !running, onClick = {
+                    if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    Scheduler.startManual(this@MainActivity)
+                }) { Text("Organize now") }
+                if (job?.state == androidx.work.WorkInfo.State.SUCCEEDED) Text("Last run finished: $doneN items organized")
+            }
             if (status.isNotBlank()) Text(status)
             if (off.isNotEmpty()) Text("⚠ Switched off after a crash: ${off.joinToString()}. The app keeps working without it.", color = Color(0xFFFFB347))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
