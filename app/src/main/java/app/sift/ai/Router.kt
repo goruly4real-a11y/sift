@@ -106,7 +106,7 @@ object Tagger {
     fun tech(body: String): List<String> {
         val b = body.lowercase()
         val tools = TECH.filter { Regex("(?<![a-z])" + Regex.escape(it) + "(?![a-z])").containsMatchIn(b) }
-        val cmds = Regex("(?m)^[^\n]{0,40}[$#>]\s+([a-z][a-z0-9._-]{1,20})").findAll(body).map { it.groupValues[1].lowercase() }.toList()
+        val cmds = Regex("(?m)^[^\n]{0,40}[$#>]\\s+([a-z][a-z0-9._-]{1,20})").findAll(body).map { it.groupValues[1].lowercase() }.toList()
         val out = mutableListOf<String>()
         out += if (cmds.isNotEmpty()) "terminal" else "code"
         if (listOf("error", "failed", "exception", "traceback", "denied").any { b.contains(it) }) out += "error"
