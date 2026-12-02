@@ -53,7 +53,7 @@ interface MediaDao {
     @Query("DELETE FROM media WHERE id = :id") suspend fun hardDelete(id: Long)
     @Query("SELECT * FROM media WHERE deleted = 0 AND type = :type AND takenAt > 0 AND takenAt BETWEEN :a AND :b") suspend fun near(type: String, a: Long, b: Long): List<MediaItem>
     @Query("UPDATE media SET seriesId = :sid, seriesTitle = :t WHERE id = :id") suspend fun setSeries(id: Long, sid: Long, t: String?)
-    @Query("UPDATE media SET seriesId = :new WHERE seriesId = :old") suspend fun mergeSeries(old: Long, new: Long)
+    @Query("UPDATE media SET seriesId = :toId WHERE seriesId = :fromId") suspend fun mergeSeries(fromId: Long, toId: Long)
     @Query("SELECT id FROM media WHERE seriesId = :sid AND deleted = 0") suspend fun idsInSeries(sid: Long): List<Long>
     @Query("UPDATE media SET folder = :f WHERE id = :id") suspend fun updateFolder(id: Long, f: String)
     @Query("UPDATE media SET name = :n WHERE id = :id") suspend fun rename(id: Long, n: String)
