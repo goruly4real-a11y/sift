@@ -30,7 +30,7 @@ class Classifier(private val gen: ((String) -> String)?) {
             return Verdict("Unsorted", name, cleanTags(labels, ""))
         }
         val existing = if (folders.isEmpty()) "none yet" else
-            folders.entries.take(12).joinToString("\n") { "- ${it.key} (tags: ${it.value.take(3).joinToString(", ")})" }
+            folders.entries.take(8).joinToString("\n") { "- ${it.key} (tags: ${it.value.take(3).joinToString(", ")})" }
         val prompt = """
 You organize a phone's media library. Each item goes into ONE topical folder, plus tags.
 - Folder = the specific topic/collection (1-3 words, Title Case). Examples: Recipes, Inspiration Quotes, Coding Tips, Memes, Receipts, Travel, Pets, Workout Ideas, Design Inspiration.
@@ -38,7 +38,7 @@ You organize a phone's media library. Each item goes into ONE topical folder, pl
 - The folder is the TOPIC of the main content. NEVER name a folder after a company, brand, carrier, app, country or person (those go in tags).
 - Small text in a corner or status bar (carrier name, clock) is NOT the topic.
 - Tags = 3-6 lowercase words. Put the sub-category FIRST (e.g. in Recipes: dinner, snack, dessert), then descriptors.
-- Strongly prefer an existing folder, but ONLY if the extracted text clearly belongs there.
+- Reuse an existing folder ONLY if the content is clearly the same topic. When unsure, answer "Unsorted".
 - Use ONLY the extracted text below. If it does not clearly show a topic, answer folder "Unsorted". Never guess.
 
 Existing folders:

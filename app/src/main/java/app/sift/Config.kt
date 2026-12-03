@@ -4,7 +4,7 @@ import android.content.Context
 
 object Config {
     const val ROOT = "Sift"        // folder name in shared storage; change with the app's new name
-    const val ROUTE_MIN = 0.42f    // min embedding similarity to auto-route an item to a seed topic
+    const val ROUTE_MIN = 0.5f    // min embedding similarity to auto-route an item to a seed topic
     const val ASSISTANT = "Echo"   // the avatar's name
     private fun sp(c: Context) = c.getSharedPreferences("cfg", Context.MODE_PRIVATE)
     fun mirror(c: Context) = sp(c).getBoolean("mirror", true)

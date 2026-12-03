@@ -75,7 +75,7 @@ class Pipeline(private val ctx: Context) {
                 val m = if (c.type == "image" && !c.path.startsWith("DCIM/Camera")) matchSeries(c, v, vec) else emptyList()
                 var seriesId: Long? = null; var seriesTitle: String? = null
                 if (m.isNotEmpty()) {
-                    m.map { it.folder }.filter { it != "Unsorted" }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                    if (v.folder == "Unsorted") m.map { it.folder }.filter { it != "Unsorted" }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
                         ?.let { v = v.copy(folder = it) }
                     val sids = m.mapNotNull { it.seriesId }.distinct()
                     seriesId = sids.minOrNull() ?: m.minOf { it.id }
@@ -96,7 +96,7 @@ class Pipeline(private val ctx: Context) {
                     links = links.joinToString(",")))
                 if (seriesId != null && newId > 0) m.forEach { n ->
                     dao.setSeries(n.id, seriesId, seriesTitle)
-                    if (n.folder != v.folder) ItemOps.move(ctx, n.id, v.folder)
+                    if (n.folder == "Unsorted" && v.folder != "Unsorted") ItemOps.move(ctx, n.id, v.folder)
                 }
                 val tm = tagMap.getOrPut(v.folder) { mutableMapOf() }; v.tags.forEach { t -> tm[t] = (tm[t] ?: 0) + 1 }
                 val t3 = System.nanoTime()

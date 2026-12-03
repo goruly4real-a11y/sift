@@ -166,8 +166,8 @@ class Router(private val embedder: Embedder) {
         val MONEY = listOf("transaction", "transfer", "receipt", "debit", "credit", "₦", "ngn", "payment", "amount", "balance", "account number", "successful")
         val GREET = listOf("happy", "merry", "christmas", "new year", "eid", "holiday", "season's", "greetings", "congratulations", "celebrat")
         val SOCIAL = listOf("followers", "following", "posts", "likes", "reply", "retweet", "profile", "bio", "message", "story")
-        val ANIMAL = setOf("animal", "dog", "cat", "bird", "pet", "mammal", "wildlife", "horse", "fish", "insect", "primate", "reptile", "puppy", "kitten", "snout", "whiskers")
-        val FOOD = setOf("food", "dish", "cuisine", "meal", "dessert", "fruit", "vegetable", "baked goods", "recipe", "ingredient", "snack", "cake", "pizza", "tableware")
+        val ANIMAL = setOf("animal", "dog", "cat", "bird", "pet", "horse", "fish", "puppy", "kitten", "wildlife", "reptile", "insect", "cattle", "goat", "sheep", "cow", "rabbit")
+        val FOOD = setOf("food", "dish", "cuisine", "meal", "dessert", "fruit", "vegetable", "baked goods", "recipe", "ingredient", "snack", "cake", "pizza")
         val PEOPLE = setOf("face", "smile", "selfie", "person", "skin", "hair", "beard", "eyebrow", "forehead", "chin", "cheek", "head", "facial expression", "portrait", "nose", "lip")
         val NATURE = setOf("sky", "mountain", "beach", "sea", "tree", "cloud", "lake", "sunset", "plant", "flower", "nature", "grass", "water", "landscape", "forest")
         val VEHICLE = setOf("car", "vehicle", "wheel", "motorcycle", "aircraft", "tire", "automotive", "land vehicle")
@@ -200,9 +200,10 @@ class Router(private val embedder: Embedder) {
             if (hits(b, GREET) >= 1) return mk("Greetings & Holidays", listOf("greeting"))
         }
         if (b.length < 25) {
+            // people first: a selfie must never be filed under animals/food because of a stray label
+            if (l.count { it in PEOPLE } >= 2) return mk("People & Selfies")
             if (l.any { it in ANIMAL }) return mk("Animals & Pets", listOf("animal"))
             if (l.any { it in FOOD }) return mk("Recipes & Food", listOf("food"))
-            if (l.count { it in PEOPLE } >= 2) return mk("People & Selfies")
             if (l.count { it in NATURE } >= 2) return mk("Nature & Scenery")
             if (l.count { it in VEHICLE } >= 2) return mk("Cars & Vehicles")
         }
