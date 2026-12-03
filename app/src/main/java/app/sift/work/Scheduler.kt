@@ -13,6 +13,7 @@ import app.sift.ai.Models
 import app.sift.data.ItemOps
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -21,7 +22,8 @@ class OrganizeWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p
     override suspend fun doWork(): Result {
         Guard.onLaunch(applicationContext)
         if (!MemoryGuard.ok(applicationContext)) return Result.retry()
-        val n = Pipeline(applicationContext).runBatch(limit = 5)
+        val p = Pipeline(applicationContext)
+        val n = try { p.runBatch(limit = 5) } finally { p.close() }
         if (n > 0) Scheduler.enqueueNext(applicationContext)
         return Result.success()
     }
@@ -43,18 +45,32 @@ class OrganizeNowWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         Guard.onLaunch(applicationContext)
         var total = 0
+        RunStats.reset()
         try { setForeground(info(0)) } catch (_: Exception) {}
         val useLlm = ModelStore.llmReady(applicationContext) && Guard.enabled(applicationContext, "llm")
-        if (useLlm) LlmHub.acquire()          // keep the model loaded between batches
+        if (useLlm) LlmHub.acquire()          // keep the model loaded for the whole run
+        val pipeline = Pipeline(applicationContext)
+        var reason = "everything is sorted"
+        var waits = 0
         try {
             while (!isStopped) {
-                val n = Pipeline(applicationContext).runBatch(5, ignoreMemoryGuard = true)
-                if (n == 0) break
-                total += n
-                setProgress(workDataOf("done" to total))
-                try { setForeground(info(total)) } catch (_: Exception) {}
+                val n = pipeline.runBatch(10, lenient = true)
+                if (n > 0) {
+                    total += n; waits = 0
+                    setProgress(workDataOf("done" to total))
+                    try { setForeground(info(total)) } catch (_: Exception) {}
+                    continue
+                }
+                if (pipeline.lastStop == "memory" && waits < 24) {      // phone is short on RAM: wait, don't quit
+                    waits++; RunStats.memoryWaits++; delay(15_000); continue
+                }
+                if (pipeline.lastStop == "memory") reason = "phone kept running low on memory"
+                break
             }
-        } finally { if (useLlm) LlmHub.release() }
+            if (isStopped) reason = "stopped by you"
+        } finally {
+            pipeline.close(); if (useLlm) LlmHub.release(); RunStats.finish(applicationContext, reason)
+        }
         return Result.success(workDataOf("done" to total))
     }
 }

@@ -2,11 +2,15 @@ package app.sift.ai
 
 import org.json.JSONObject
 
-data class Verdict(val folder: String, val summary: String, val tags: List<String>)
+data class Verdict(val folder: String, val summary: String, val tags: List<String>, val also: List<String> = emptyList())
 
 class Classifier(private val gen: ((String) -> String)?) {
     companion object {
         const val MAX_FOLDERS = 60
+        /** Brands/carriers/apps are tags, never folders. */
+        val BRANDS = setOf("airtel", "mtn", "glo", "etisalat", "9mobile", "opay", "palmpay", "kuda", "moniepoint", "gtbank", "zenith", "uba",
+            "instagram", "tiktok", "whatsapp", "facebook", "twitter", "telegram", "youtube", "snapchat", "google", "apple", "samsung",
+            "tecno", "infinix", "itel", "amazon", "jumia", "netflix", "spotify", "paystack", "flutterwave", "nigeria", "android", "iphone")
         val GENERIC = setOf("images", "image", "videos", "video", "audio", "music", "photos", "photo", "downloads",
             "download", "screenshots", "screenshot", "media", "misc", "files", "pictures", "other")
 
@@ -31,6 +35,8 @@ class Classifier(private val gen: ((String) -> String)?) {
 You organize a phone's media library. Each item goes into ONE topical folder, plus tags.
 - Folder = the specific topic/collection (1-3 words, Title Case). Examples: Recipes, Inspiration Quotes, Coding Tips, Memes, Receipts, Travel, Pets, Workout Ideas, Design Inspiration.
 - NEVER use generic folders like Images, Videos, Audio, Photos, Downloads, Screenshots, Media.
+- The folder is the TOPIC of the main content. NEVER name a folder after a company, brand, carrier, app, country or person (those go in tags).
+- Small text in a corner or status bar (carrier name, clock) is NOT the topic.
 - Tags = 3-6 lowercase words. Put the sub-category FIRST (e.g. in Recipes: dinner, snack, dessert), then descriptors.
 - Strongly prefer an existing folder, but ONLY if the extracted text clearly belongs there.
 - Use ONLY the extracted text below. If it does not clearly show a topic, answer folder "Unsorted". Never guess.
@@ -67,6 +73,7 @@ Reply with ONLY JSON: {"folder":"...","summary":"one sentence","tags":["..."]}
     fun normalize(raw: String, existing: Collection<String>): String {
         val clean = cleanFolder(raw)
         if (clean.isBlank() || clean.lowercase() in GENERIC) return "Unsorted"
+        if (clean.lowercase().split(' ').any { it in BRANDS }) return "Unsorted"
         fun key(s: String) = s.lowercase().replace("&", "and").removeSuffix("s")
         existing.firstOrNull { key(it) == key(clean) }?.let { return it }
         return if (existing.size >= MAX_FOLDERS) "Unsorted" else clean

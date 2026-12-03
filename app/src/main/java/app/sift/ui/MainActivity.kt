@@ -29,6 +29,7 @@ import app.sift.extract.SpeechModel
 import app.sift.data.AppDb
 import app.sift.data.ItemOps
 import androidx.work.WorkManager
+import app.sift.work.RunStats
 import app.sift.work.Scheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
         var mirror by remember { mutableStateOf(Config.mirror(this)) }
         var speechReady by remember { mutableStateOf(SpeechModel.ready(this@MainActivity)) }
         var embReady by remember { mutableStateOf(Models.embedderReady(this@MainActivity)) }
+        var confirmDelete by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf<String?>(null) }
         var off by remember { mutableStateOf(Guard.offList(this@MainActivity)) }
         val wm = remember { WorkManager.getInstance(this@MainActivity) }
@@ -178,6 +180,20 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = { Guard.reenable(this@MainActivity); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
             }
             report?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) } }
+            Text("Last run: ${RunStats.summary(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
+            Text("Models on this phone: ${Models.sizesLabel(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled = !dlRunning && !running, onClick = { confirmDelete = true }) { Text("Delete downloaded models") }
+            if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete all models?") },
+                text = { Text("Frees ${Models.sizesLabel(this@MainActivity)}. Your library stays. You can download the models again any time.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        val freed = Models.deleteAll(this@MainActivity)
+                        modelReady = false; speechReady = false; embReady = false
+                        status = "Deleted models, freed $freed MB"
+                    }
+                }) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
             Text("Automatic organizing also runs in the background while the phone is charging and idle.",
                 style = MaterialTheme.typography.bodySmall)
         }

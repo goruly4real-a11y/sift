@@ -25,43 +25,53 @@ object MemoryGuard {
 
 private data class Candidate(val uri: Uri, val type: String, val name: String, val mime: String, val ts: Long, val path: String)
 
+/** Keep ONE instance for a whole run: the search model and topic vectors are loaded once, not per batch. Call close() when finished. */
 class Pipeline(private val ctx: Context) {
     private val dao = AppDb.get(ctx).dao()
+    private var embedder: Embedder? = null
+    private var router: Router? = null
+    /** "done" = nothing left to do, "memory" = stopped because the phone is low on RAM. */
+    var lastStop: String = "done"
 
-    /** Process up to [limit] new items. Returns how many were done. */
-    suspend fun runBatch(limit: Int, ignoreMemoryGuard: Boolean = false): Int = withContext(Dispatchers.Default) {
+    fun close() { embedder?.close(); embedder = null; router = null; SherpaTranscriber.release() }
+
+    suspend fun runBatch(limit: Int, lenient: Boolean = false): Int = withContext(Dispatchers.Default) {
+        lastStop = "done"
         val ready = ModelStore.llmReady(ctx) && app.sift.Guard.enabled(ctx, "llm")
         if (ready) LlmHub.acquire()
-        val embedder = Embedder(ctx)
+        val emb = embedder ?: Embedder(ctx).also { embedder = it }
+        val rt = router ?: Router(emb).also { router = it }
         Extractors.transcriber = SherpaTranscriber
-        val router = Router(embedder)
         val classifier = Classifier(if (ready) { p -> LlmHub.generate(ctx, p) } else null)
         val tagMap = mutableMapOf<String, MutableMap<String, Int>>()
         dao.rows().forEach { r -> val m = tagMap.getOrPut(r.folder) { mutableMapOf() }; r.tagList().forEach { t -> m[t] = (m[t] ?: 0) + 1 } }
         var done = 0
         try {
             for (c in scan(limit)) {
-                if (!MemoryGuard.ok(ctx, if (ignoreMemoryGuard) 300 else 600)) break
+                if (!MemoryGuard.ok(ctx, if (lenient) 150 else 600)) { lastStop = "memory"; break }
+                val t0 = System.nanoTime()
                 val text = when (c.type) {
                     "image" -> Extractors.image(ctx, c.uri)
                     "video" -> Extractors.video(ctx, c.uri)
                     else -> Extractors.audio(ctx, c.uri)
                 }
+                val t1 = System.nanoTime()
                 val ev = Evidence.parse(text)
                 val view = tagMap.entries.sortedByDescending { it.value.values.sum() }
                     .associate { e -> e.key to e.value.entries.sortedByDescending { it.value }.map { it.key } }
 
-                // 1) decide the folder: rules -> meaning match -> small LLM (text-rich items only, validated)
-                var v = router.route(c.type, text, c.name)
-                    ?: if (ev.body.length >= 40) classifier.classify(c.type, c.name, text, view)
-                        .let { r -> if (router.supported(r, text)) r else r.copy(folder = "Unsorted") }
+                // 1) folder: rules -> meaning match -> small LLM (text-rich items only; sees photo labels too; validated)
+                val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
+                var v = rt.route(c.type, text, c.name)
+                    ?: if (ev.body.length >= 40) classifier.classify(c.type, c.name, llmText, view)
+                        .let { r -> if (rt.supported(r, text)) r else r.copy(folder = "Unsorted") }
                     else Verdict("Unsorted", ev.body.ifBlank { c.name }.take(90), Classifier.cleanTags(ev.labels.take(3), ""))
 
-                // 2) tags that fit THIS kind of content (terminal -> tools/commands, social -> platform/handles, ID -> none of its details)
+                // 2) tags that fit THIS kind of content
                 v = v.copy(tags = Tagger.forItem(v.folder, ev, c.name, v.tags))
-                val vec = embedder.embed("${v.folder}. ${v.summary}. ${v.tags.joinToString(" ")}. $text".take(1500))
+                val vec = emb.embed("${v.folder}. ${v.summary}. ${v.tags.joinToString(" ")}. $text".take(1500))
 
-                // 3) sets: screenshots saved seconds apart that look alike (e.g. slideshow steps) stay together
+                // 3) sets: screenshots saved seconds apart that look alike (slideshow steps) stay together
                 val m = if (c.type == "image" && !c.path.startsWith("DCIM/Camera")) matchSeries(c, v, vec) else emptyList()
                 var seriesId: Long? = null; var seriesTitle: String? = null
                 if (m.isNotEmpty()) {
@@ -75,23 +85,28 @@ class Pipeline(private val ctx: Context) {
                     v = v.copy(tags = Classifier.cleanTags(v.tags + common + "set", v.folder))
                     sids.filter { it != seriesId }.forEach { dao.mergeSeries(it, seriesId) }
                 }
+                val links = v.also.filter { it != v.folder && it != "Unsorted" }.distinct()
+                val t2 = System.nanoTime()
 
                 val out = if (Config.mirror(ctx) && v.folder != "Documents & IDs") copyInto(c, v.folder) else null   // IDs never leave the app
                 val newId = dao.insert(MediaItem(sourceUri = c.uri.toString(), type = c.type, name = c.name, folder = v.folder,
-                    summary = v.summary, tags = v.tags.joinToString(","), extractedText = if (v.folder == "Documents & IDs") "" else text.take(2000),
-                    outputUri = out?.toString(), embedding = vec.toBlob(), takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle))
+                    summary = v.summary, tags = v.tags.joinToString(","),
+                    extractedText = if (v.folder == "Documents & IDs") "" else text.take(2000),
+                    outputUri = out?.toString(), embedding = vec.toBlob(), takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
+                    links = links.joinToString(",")))
                 if (seriesId != null && newId > 0) m.forEach { n ->
                     dao.setSeries(n.id, seriesId, seriesTitle)
                     if (n.folder != v.folder) ItemOps.move(ctx, n.id, v.folder)
                 }
                 val tm = tagMap.getOrPut(v.folder) { mutableMapOf() }; v.tags.forEach { t -> tm[t] = (tm[t] ?: 0) + 1 }
+                val t3 = System.nanoTime()
+                RunStats.add(ctx, (t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, (t3 - t2) / 1_000_000)
                 done++
             }
-        } finally { if (ready) LlmHub.release(); embedder.close(); SherpaTranscriber.release() }
+        } finally { if (ready) LlmHub.release() }
         done
     }
 
-    /** Neighbours saved within seconds that look alike (or share the folder). */
     private suspend fun matchSeries(c: Candidate, v: Verdict, vec: FloatArray): List<MediaItem> =
         if (c.ts <= 0) emptyList() else dao.near(c.type, c.ts - 90_000, c.ts + 90_000).filter { n ->
             val dt = abs(n.takenAt - c.ts) / 1000
@@ -102,6 +117,7 @@ class Pipeline(private val ctx: Context) {
     private suspend fun scan(limit: Int): List<Candidate> {
         val found = mutableListOf<Candidate>()
         val includeCamera = Config.camera(ctx)
+        val known = dao.allSourceUris().toHashSet()          // one query instead of one per photo
         val bases = listOf("image" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             "video" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "audio" to MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
         for ((type, base) in bases) {
@@ -113,7 +129,7 @@ class Pipeline(private val ctx: Context) {
                     if (path.contains("/${Config.ROOT}/")) continue
                     if (!includeCamera && path.startsWith("DCIM/Camera")) continue
                     val uri = ContentUris.withAppendedId(base, c.getLong(0))
-                    if (dao.exists(uri.toString()) > 0) continue
+                    if (uri.toString() in known) continue
                     val ts = c.getLong(4).takeIf { it > 0 } ?: (c.getLong(5) * 1000)
                     found += Candidate(uri, type, c.getString(1) ?: "item", c.getString(2) ?: "application/octet-stream", ts, path)
                 }

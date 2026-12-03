@@ -27,6 +27,9 @@ object LlmHub {
         }.start()
     }
 
+    /** Free the model right now (used before deleting its file). */
+    fun unload() = synchronized(engineLock) { try { engine?.close() } catch (_: Exception) {}; engine = null }
+
     /** Qwen2.5 instruct format (the default downloaded model). */
     private fun wrap(p: String) = "<|im_start|>system\nYou are a precise assistant.<|im_end|>\n<|im_start|>user\n$p<|im_end|>\n<|im_start|>assistant\n"
 

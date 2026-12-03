@@ -8,6 +8,8 @@ import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -61,7 +63,7 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
         }
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.summary, color = Color.White)
-            Text("📁 ${item.folder}" + (item.seriesTitle?.let { "   ▤ Set: $it" } ?: ""), color = Color(0xFFAAAAAA))
+            Text("📁 ${item.folder}" + (if (item.linkList().isNotEmpty()) "  ·  also in: ${item.linkList().joinToString(", ")}" else "") + (item.seriesTitle?.let { "   ▤ Set: $it" } ?: ""), color = Color(0xFFAAAAAA))
             val idx = siblings.indexOfFirst { it.id == item.id }
             if (siblings.size > 1 && idx >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = idx > 0, onClick = { onNavigate(siblings[idx - 1]) }) { Text("‹ Prev") }
@@ -71,9 +73,11 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(item.tagList()) { AssistChip(onClick = { dialog = "tags" }, label = { Text(it) }) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { dialog = "move" }) { Text("Move") }
                 if (item.seriesId != null) TextButton(onClick = { dialog = "moveset" }) { Text("Move set") }
+                TextButton(onClick = { dialog = "link" }) { Text("Also in…") }
+                if (item.linkList().isNotEmpty()) TextButton(onClick = { dialog = "unlink" }) { Text("Unlink") }
                 TextButton(onClick = { dialog = "rename" }) { Text("Rename") }
                 TextButton(onClick = { dialog = "tags" }) { Text("Tags") }
                 TextButton(onClick = { dialog = "delete" }) { Text("Remove", color = Color(0xFFFF6B6B)) }
@@ -88,6 +92,12 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
         "moveset" -> FolderPickerDialog(folders.filter { it != item.folder }, { f ->
             dialog = ""; scope.launch { item.seriesId?.let { ItemOps.moveSeries(ctx, it, f) }; onChanged() }
         }, { dialog = "" })
+        "link" -> FolderPickerDialog(folders.filter { it != item.folder && it !in item.linkList() }, { f ->
+            dialog = ""; scope.launch { ItemOps.addLink(ctx, item.id, f); onChanged() }
+        }, { dialog = "" }, "Also show in…")
+        "unlink" -> FolderPickerDialog(item.linkList(), { f ->
+            dialog = ""; scope.launch { ItemOps.removeLink(ctx, item.id, f); onChanged() }
+        }, { dialog = "" }, "Remove from…")
         "rename" -> TextDialog("Rename file", item.name, { n -> dialog = ""; scope.launch { ItemOps.rename(ctx, item.id, n); onChanged() } }, { dialog = "" })
         "tags" -> TextDialog("Tags (comma separated)", item.tags.replace(",", ", "), { t ->
             dialog = ""; scope.launch { ItemOps.setTags(ctx, item.id, t.split(",")); onChanged() }

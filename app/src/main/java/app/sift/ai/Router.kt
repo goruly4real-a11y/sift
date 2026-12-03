@@ -208,12 +208,16 @@ class Router(private val embedder: Embedder) {
         }
         if (topicVecs.isNotEmpty() && ev.all.length >= 3) {
             val q = embedder.embed(ev.all.take(400))
-            var best = -1f; var second = -1f; var bi = -1
+            var best = -1f; var second = -1f; var bi = -1; var si = -1
             topicVecs.forEachIndexed { i, (_, v) ->
-                val s = cosine(q, v)
-                if (s > best) { second = best; best = s; bi = i } else if (s > second) second = s
+                val sc = cosine(q, v)
+                if (sc > best) { second = best; si = bi; best = sc; bi = i } else if (sc > second) { second = sc; si = i }
             }
-            if (best >= Config.ROUTE_MIN && best - second >= 0.02f) return mk(topicVecs[bi].first.folder)
+            if (best >= Config.ROUTE_MIN) {
+                // a close runner-up means the item genuinely belongs in two folders: link it, don't copy it
+                val also = if (si >= 0 && second >= Config.ROUTE_MIN && second >= best - 0.08f) listOf(topicVecs[si].first.folder) else emptyList()
+                return mk(topicVecs[bi].first.folder).copy(also = also)
+            }
         }
         return null
     }

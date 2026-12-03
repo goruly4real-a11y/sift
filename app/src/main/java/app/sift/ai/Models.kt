@@ -1,6 +1,7 @@
 package app.sift.ai
 
 import android.content.Context
+import app.sift.extract.SherpaTranscriber
 import app.sift.extract.SpeechModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -55,6 +56,21 @@ object Models {
     const val EMBEDDER_URL = "https://storage.googleapis.com/mediapipe-models/text_embedder/universal_sentence_encoder/float32/latest/universal_sentence_encoder.tflite"
 
     fun embedderReady(ctx: Context) = ModelStore.embedderFile(ctx).exists()
+
+    private fun mb(f: File) = if (f.exists()) f.length() / 1_000_000 else 0L
+    private fun dirMb(d: File) = if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1_000_000 else 0L
+    fun sizesLabel(ctx: Context) = "AI ${mb(ModelStore.llmFile(ctx))} MB · search ${mb(ModelStore.embedderFile(ctx))} MB · speech ${dirMb(SpeechModel.dir(ctx))} MB"
+
+    /** Deletes every downloaded model (and half-finished downloads). Your library is untouched. Returns MB freed. */
+    suspend fun deleteAll(ctx: Context): Long = withContext(Dispatchers.IO) {
+        LlmHub.unload(); SherpaTranscriber.release()
+        var bytes = 0L
+        val llm = ModelStore.llmFile(ctx); val emb = ModelStore.embedderFile(ctx)
+        listOf(llm, File(llm.path + ".part"), emb, File(emb.path + ".part")).forEach { if (it.exists()) { bytes += it.length(); it.delete() } }
+        val asr = SpeechModel.dir(ctx)
+        if (asr.exists()) { bytes += asr.walkTopDown().filter { it.isFile }.sumOf { it.length() }; asr.deleteRecursively() }
+        bytes / 1_000_000
+    }
 
     suspend fun downloadAll(ctx: Context, onStatus: (String) -> Unit): Boolean {
         var ok = true

@@ -39,14 +39,16 @@ fun LibraryScreen(rows: List<ItemRow>, onOpen: (ItemRow, List<ItemRow>) -> Unit,
         if (hits != null) hits = null else if (seriesOpen != null) seriesOpen = null else if (tag != null) tag = null else folder = null
     }
 
-    val scoped = rows.filter { folder == null || it.folder == folder }
+    val scoped = rows.filter { folder == null || it.inFolder(folder!!) }
     val tagCounts = scoped.flatMap { it.tagList() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(30)
     val seriesCounts = rows.filter { it.seriesId != null }.groupingBy { it.seriesId!! }.eachCount()
     val seen = HashSet<Long>()
     val collapsed = scoped.filter { (tag == null || tag in it.tagList()) && (it.seriesId == null || seen.add(it.seriesId)) }
     val seriesItems = seriesOpen?.let { sid -> rows.filter { it.seriesId == sid }.sortedBy { it.takenAt } }
     val shown = hits ?: seriesItems ?: collapsed
-    val folders = rows.groupBy { it.folder }.entries.sortedByDescending { it.value.size }
+    // one file can be shown in several folders (primary folder + links); nothing is duplicated
+    val folders = rows.flatMap { r -> (listOf(r.folder) + r.linkList()).distinct().map { it to r } }
+        .groupBy({ it.first }, { it.second }).entries.sortedByDescending { it.value.size }
     val full = { GridItemSpan(6) }
     val atRoot = folder == null && tag == null && hits == null && seriesOpen == null
 

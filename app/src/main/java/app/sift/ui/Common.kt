@@ -55,10 +55,10 @@ fun TextDialog(title: String, initial: String, onDone: (String) -> Unit, onDismi
 }
 
 @Composable
-fun FolderPickerDialog(folders: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+fun FolderPickerDialog(folders: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit, heading: String = "Move to…") {
     var creating by remember { mutableStateOf(false) }
     if (creating) { TextDialog("New folder", "", onPick, onDismiss); return }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Move to…") },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(heading) },
         text = {
             LazyColumn {
                 item { TextButton(onClick = { creating = true }) { Text("＋ New folder") } }

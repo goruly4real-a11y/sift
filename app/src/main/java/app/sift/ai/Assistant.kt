@@ -31,7 +31,7 @@ class Assistant(private val ctx: Context) {
         val name = Config.ASSISTANT
         val stats = "${dao.count()} items. Folders: " + folders.take(12).joinToString(", ") { "${it.folder} (${it.n})" }
         val list = items.mapIndexed { i, m ->
-            "[${i + 1}] ${m.type} | ${m.folder} | tags: ${m.tags} | ${m.name} | ${m.summary}" + (m.seriesId?.let { " | set: ${m.seriesTitle} (${setSize[it] ?: 1} images)" } ?: "") + " | text: ${m.extractedText.take(100).replace('\n', ' ')}"
+            "[${i + 1}] ${m.type} | ${m.folder}${if (m.links.isNotBlank()) " (also in ${m.links})" else ""} | tags: ${m.tags} | ${m.name} | ${m.summary}" + (m.seriesId?.let { " | set: ${m.seriesTitle} (${setSize[it] ?: 1} images)" } ?: "") + " | text: ${m.extractedText.take(100).replace('\n', ' ')}"
         }.joinToString("\n")
         val chat = history.takeLast(2).joinToString("\n") { (u, t) -> (if (u) "User: " else "$name: ") + t.take(200) }
         val prompt = """

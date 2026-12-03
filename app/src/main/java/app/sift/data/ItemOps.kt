@@ -24,7 +24,22 @@ object ItemOps {
                 }, null, null)
             } catch (_: Exception) {}
         }
+        val keep = item.links.split(',').filter { it.isNotBlank() && it != clean }.joinToString(",")
+        if (keep != item.links) dao(ctx).updateLinks(id, keep)
         dao(ctx).updateFolder(id, clean)
+    }
+
+    /** Show the same item in another folder too. Still ONE file; the second folder is just a reference. */
+    suspend fun addLink(ctx: Context, id: Long, folder: String) {
+        val clean = Classifier.cleanFolder(folder).ifBlank { return }
+        val item = dao(ctx).get(id) ?: return
+        if (clean == item.folder) return
+        dao(ctx).updateLinks(id, (item.links.split(',').filter { it.isNotBlank() } + clean).distinct().joinToString(","))
+    }
+
+    suspend fun removeLink(ctx: Context, id: Long, folder: String) {
+        val item = dao(ctx).get(id) ?: return
+        dao(ctx).updateLinks(id, item.links.split(',').filter { it.isNotBlank() && it != folder }.joinToString(","))
     }
 
     suspend fun rename(ctx: Context, id: Long, name: String) {
@@ -51,6 +66,9 @@ object ItemOps {
     /** Renaming into an existing folder name merges the two. */
     suspend fun renameFolder(ctx: Context, old: String, new: String) {
         dao(ctx).idsIn(old).forEach { move(ctx, it, new) }
+        dao(ctx).rows().filter { old in it.linkList() }.forEach { r ->
+            dao(ctx).updateLinks(r.id, (r.linkList().filter { it != old } + new).filter { it != r.folder }.distinct().joinToString(","))
+        }
     }
 
     /** Forget videos/audio (and their organized copies) so the next Organize run re-analyzes them, e.g. after adding speech. */

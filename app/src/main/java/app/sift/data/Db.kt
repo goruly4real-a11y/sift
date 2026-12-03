@@ -22,6 +22,7 @@ data class MediaItem(
     val takenAt: Long = 0,        // when the media was taken/saved (ms)
     val seriesId: Long? = null,   // items saved together (e.g. slideshow screenshots) share one id
     val seriesTitle: String? = null,
+    val links: String = "",        // extra folders this item ALSO appears in (one file, several folders)
     val processedAt: Long = System.currentTimeMillis()
 )
 
@@ -29,10 +30,12 @@ data class MediaItem(
 data class ItemRow(
     val id: Long, val sourceUri: String, val type: String, val name: String,
     val folder: String, val summary: String, val tags: String, val outputUri: String?,
-    val takenAt: Long, val seriesId: Long?, val seriesTitle: String?
+    val takenAt: Long, val seriesId: Long?, val seriesTitle: String?, val links: String
 ) {
     val uri: String get() = outputUri ?: sourceUri
     fun tagList(): List<String> = tags.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    fun linkList(): List<String> = links.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    fun inFolder(f: String): Boolean = folder == f || f in linkList()
 }
 
 data class FolderCount(val folder: String, val n: Int)
@@ -41,9 +44,11 @@ data class FolderCount(val folder: String, val n: Int)
 interface MediaDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(item: MediaItem): Long
     @Query("SELECT COUNT(*) FROM media WHERE sourceUri = :uri") suspend fun exists(uri: String): Int
+    @Query("SELECT sourceUri FROM media") suspend fun allSourceUris(): List<String>
+    @Query("UPDATE media SET links = :l WHERE id = :id") suspend fun updateLinks(id: Long, l: String)
     @Query("SELECT * FROM media WHERE deleted = 0") suspend fun all(): List<MediaItem>
     @Query("SELECT * FROM media WHERE id = :id") suspend fun get(id: Long): MediaItem?
-    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri, takenAt, seriesId, seriesTitle FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
+    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri, takenAt, seriesId, seriesTitle, links FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
     suspend fun rows(): List<ItemRow>
     @Query("SELECT id FROM media WHERE folder = :f AND deleted = 0") suspend fun idsIn(f: String): List<Long>
     @Query("SELECT folder, COUNT(*) AS n FROM media WHERE deleted = 0 GROUP BY folder ORDER BY n DESC") suspend fun folders(): List<FolderCount>
@@ -61,14 +66,14 @@ interface MediaDao {
     @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
 }
 
-@Database(entities = [MediaItem::class], version = 3, exportSchema = false)
+@Database(entities = [MediaItem::class], version = 4, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): MediaDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
-                .addMigrations(MIGRATION_2_3).fallbackToDestructiveMigration().build().also { inst = it }
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigration().build().also { inst = it }
         }
     }
 }
@@ -79,6 +84,10 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("ALTER TABLE media ADD COLUMN seriesId INTEGER")
         db.execSQL("ALTER TABLE media ADD COLUMN seriesTitle TEXT")
     }
+}
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE media ADD COLUMN links TEXT NOT NULL DEFAULT ''") }
 }
 
 fun FloatArray.toBlob(): ByteArray { val b = ByteBuffer.allocate(size * 4); forEach { b.putFloat(it) }; return b.array() }

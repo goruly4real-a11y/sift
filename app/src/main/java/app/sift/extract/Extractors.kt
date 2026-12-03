@@ -21,7 +21,15 @@ object Extractors {
     private val ocr by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val labeler by lazy { ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.65f).build()) }
 
-    private suspend fun ocr(bmp: Bitmap): String = ocr.process(InputImage.fromBitmap(bmp, 0)).await().text.trim()
+    /** Drops the status bar / nav bar strips (carrier name, clock, battery) and puts the biggest text first. */
+    private suspend fun ocr(bmp: Bitmap): String {
+        val res = ocr.process(InputImage.fromBitmap(bmp, 0)).await()
+        val h = bmp.height.toFloat().coerceAtLeast(1f)
+        return res.textBlocks
+            .filter { b -> val r = b.boundingBox; r == null || (r.centerY() / h) in 0.06f..0.95f }
+            .sortedByDescending { b -> b.boundingBox?.let { it.width() * it.height() } ?: 0 }
+            .joinToString("\n") { it.text }.trim()
+    }
     private suspend fun labels(bmp: Bitmap): String =
         labeler.process(InputImage.fromBitmap(bmp, 0)).await().take(6).joinToString(", ") { it.text.lowercase() }
 
