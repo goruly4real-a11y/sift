@@ -3,6 +3,7 @@ package app.sift.ai
 import android.content.Context
 import app.sift.extract.SpeechModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -32,6 +33,7 @@ object Downloader {
                         c.inputStream.use { inp ->
                             val buf = ByteArray(1 shl 16); var last = 0L
                             while (true) {
+                                ensureActive()
                                 val n = inp.read(buf); if (n < 0) break
                                 out.write(buf, 0, n); done += n
                                 if (done - last > 3_000_000) { last = done; onStatus("$label… ${done / 1_000_000} / ${total / 1_000_000} MB") }

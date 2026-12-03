@@ -119,6 +119,16 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val dlInfos by wm.getWorkInfosForUniqueWorkFlow(Scheduler.DOWNLOAD).collectAsState(initial = emptyList())
+        val dl = dlInfos.lastOrNull()
+        val dlRunning = dl != null && !dl.state.isFinished
+        val dlMsg = dl?.progress?.getString("msg") ?: ""
+        LaunchedEffect(dl?.state, dlMsg) {
+            modelReady = ModelStore.llmReady(this@MainActivity); speechReady = SpeechModel.ready(this@MainActivity)
+            embReady = Models.embedderReady(this@MainActivity)
+            if (dl?.state == androidx.work.WorkInfo.State.SUCCEEDED) onProgress()
+        }
+
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Setup", style = MaterialTheme.typography.headlineMedium)
             Text(if (modelReady) "AI model: installed ✓" else "AI model missing — items go to “Unsorted” and ${Config.ASSISTANT} can't chat.")
@@ -132,28 +142,18 @@ class MainActivity : ComponentActivity() {
                 Switch(mirror, { mirror = it; Config.setMirror(this@MainActivity, it) }); Spacer(Modifier.width(10.dp))
                 Text("Also create real folders in storage (uses extra space)")
             }
-            if (!(modelReady && speechReady && embReady)) Button(enabled = !busy && !running, onClick = {
-                busy = true
-                scope.launch {
-                    val hadEmb = Models.embedderReady(this@MainActivity)
-                    val ok = Models.downloadAll(this@MainActivity) { status = it }
-                    modelReady = ModelStore.llmReady(this@MainActivity); speechReady = SpeechModel.ready(this@MainActivity)
-                    embReady = Models.embedderReady(this@MainActivity)
-                    if (ok && !hadEmb) { status = "Updating search index…"; ItemOps.reembedAll(this@MainActivity); onProgress() }
-                    status = if (ok) "All models installed ✓" else "Download interrupted — tap again to resume where it stopped"
-                    busy = false
-                }
-            }) { Text("Download AI models (~670 MB, one time)") }
+            if (dlRunning) {
+                Text(if (dl?.state == androidx.work.WorkInfo.State.ENQUEUED && dlMsg.isBlank()) "Waiting for a connection — will continue automatically…"
+                     else "⬇ $dlMsg\nKeeps going if you leave this screen or close the app.")
+                OutlinedButton(onClick = { Scheduler.stopDownload(this@MainActivity) }) { Text("Cancel download") }
+            } else if (!(modelReady && speechReady && embReady)) {
+                Button(enabled = !busy, onClick = {
+                    if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    Scheduler.startDownload(this@MainActivity)
+                }) { Text("Download AI models (~670 MB, one time)") }
+                Text("Partial downloads are kept, so tapping again resumes where it stopped.", style = MaterialTheme.typography.bodySmall)
+            }
             Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
-            if (!speechReady) Button(enabled = !busy && !running, onClick = {
-                busy = true
-                scope.launch {
-                    val ok = SpeechModel.download(this@MainActivity) { status = it }
-                    speechReady = SpeechModel.ready(this@MainActivity)
-                    status = if (ok) "Speech model installed ✓" else "Download failed — check your connection and retry"
-                    busy = false
-                }
-            }) { Text("Download speech model (~110 MB, one time)") }
             Button(enabled = !busy && !running, onClick = {
                 busy = true
                 scope.launch {

@@ -9,6 +9,11 @@ import androidx.work.*
 import app.sift.Guard
 import app.sift.ai.LlmHub
 import app.sift.ai.ModelStore
+import app.sift.ai.Models
+import app.sift.data.ItemOps
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 /** Automatic organizing: small chunks, only while charging + idle. */
@@ -54,7 +59,44 @@ class OrganizeNowWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx
     }
 }
 
+/** Model downloads run as a foreground job: they survive leaving the tab/app, show progress in the notification,
+ *  resume after a dropped connection, and restart on their own when the network returns. */
+class DownloadWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
+    private fun info(msg: String): ForegroundInfo {
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("downloads", "Model downloads", NotificationManager.IMPORTANCE_LOW))
+        val n: Notification = Notification.Builder(applicationContext, "downloads")
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Downloading AI models")
+            .setContentText(msg).setOngoing(true).build()
+        return ForegroundInfo(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    }
+
+    override suspend fun doWork(): Result = coroutineScope {
+        val hadEmb = Models.embedderReady(applicationContext)
+        try { setForeground(info("Starting…")) } catch (_: Exception) {}
+        val ch = Channel<String>(Channel.CONFLATED)
+        val reporter = launch {
+            for (m in ch) { setProgress(workDataOf("msg" to m)); try { setForeground(info(m)) } catch (_: Exception) {} }
+        }
+        val ok = Models.downloadAll(applicationContext) { ch.trySend(it) }
+        ch.close(); reporter.join()
+        if (!ok) return@coroutineScope if (runAttemptCount >= 8) Result.failure() else Result.retry()
+        if (!hadEmb) { setProgress(workDataOf("msg" to "Updating search index…")); ItemOps.reembedAll(applicationContext) }
+        Result.success()
+    }
+}
+
 object Scheduler {
+    const val DOWNLOAD = "sift-download"
+    fun startDownload(ctx: Context) {
+        val req = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork(DOWNLOAD, ExistingWorkPolicy.KEEP, req)
+    }
+    fun stopDownload(ctx: Context) { WorkManager.getInstance(ctx).cancelUniqueWork(DOWNLOAD) }
+
     const val MANUAL = "sift-manual"
     private val idle = Constraints.Builder().setRequiresCharging(true).setRequiresDeviceIdle(true).build()
 
