@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "app.sift"
     compileSdk = 35
-    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.8"
+    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.8.1"
         ndk { abiFilters += listOf("arm64-v8a") } }
     signingConfigs {
         // Fixed key committed on purpose (private repo, debug builds): every build is signed the same,
@@ -40,4 +40,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.9.3")
+}
+
+// llamacpp-kotlin asks for androidx.core 1.18, which needs a newer Android Gradle Plugin and SDK 36.
+// Pin the last version that builds with this project's toolchain (the library only uses basic APIs).
+configurations.all {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.core" && (requested.name == "core" || requested.name == "core-ktx")) useVersion("1.15.0")
+    }
 }

@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package app.sift.ui
 
+import android.content.Intent
 import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.MediaController
@@ -58,6 +59,7 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
                         setOnPreparedListener { start() }
                     }
                 }, modifier = Modifier.fillMaxSize())
+                "doc" -> DocCard(item)
                 else -> AudioPlayer(uri)
             }
         }
@@ -123,6 +125,21 @@ private fun ZoomImage(uri: Uri) {
             .graphicsLayer(scaleX = scale, scaleY = scale, translationX = off.x, translationY = off.y),
             contentScale = ContentScale.Fit)
     } ?: CircularProgressIndicator()
+}
+
+@Composable
+private fun DocCard(item: ItemRow) {
+    val ctx = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("📄", style = MaterialTheme.typography.displayLarge)
+        Text(item.name, color = Color.White)
+        Button(onClick = {
+            try {
+                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(item.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+                ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(item.uri), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (_: Exception) {}
+        }) { Text("Open with…") }
+    }
 }
 
 @Composable

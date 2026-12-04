@@ -77,4 +77,27 @@ object Extractors {
     }
 
     suspend fun audio(ctx: Context, uri: Uri): String = transcriber.transcribe(ctx, uri)
+
+    suspend fun ocrOf(bmp: Bitmap): String = try { ocr(bmp) } catch (_: Exception) { "" }
+
+    /** The middle frame of a video, for the vision model. */
+    fun videoFrame(ctx: Context, uri: Uri): Bitmap? {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(ctx, uri)
+            val durMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            r.getFrameAtTime(durMs * 500, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } catch (_: Exception) { null } finally { r.release() }
+    }
+
+    /** Title / artist / album / genre embedded in an audio file. */
+    fun audioMeta(ctx: Context, uri: Uri): String {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(ctx, uri)
+            listOf(MediaMetadataRetriever.METADATA_KEY_TITLE, MediaMetadataRetriever.METADATA_KEY_ARTIST,
+                MediaMetadataRetriever.METADATA_KEY_ALBUM, MediaMetadataRetriever.METADATA_KEY_GENRE)
+                .mapNotNull { r.extractMetadata(it) }.joinToString(" ")
+        } catch (_: Exception) { "" } finally { r.release() }
+    }
 }

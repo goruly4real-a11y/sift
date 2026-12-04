@@ -39,7 +39,7 @@ fun Thumb(uri: String, type: String, modifier: Modifier = Modifier) {
     val bmp by produceState<ImageBitmap?>(null, uri) { value = Thumbs.load(ctx, uri) }
     Box(modifier.background(Color(0xFF1E1E2A)), contentAlignment = Alignment.Center) {
         bmp?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: Text(if (type == "audio") "♪" else if (type == "video") "▶" else "", color = Color.Gray, fontSize = 22.sp)
+            ?: Text(when (type) { "audio" -> "♪"; "video" -> "▶"; "doc" -> "📄"; else -> "" }, color = Color.Gray, fontSize = 22.sp)
         if (bmp != null && type != "image")
             Text(if (type == "video") "▶" else "♪", Modifier.align(Alignment.BottomStart).padding(4.dp), color = Color.White, fontSize = 12.sp)
     }

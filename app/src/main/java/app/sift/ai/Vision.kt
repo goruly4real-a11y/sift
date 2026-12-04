@@ -60,34 +60,46 @@ object Vision {
         return h
     }
 
-    private fun prompt(folders: Collection<String>, ocrHint: String) = """
-You are cataloguing a phone gallery. Look at the picture and reply with ONLY one JSON object:
+    private fun prompt(subject: String, folders: Collection<String>, extra: String) = """
+You are cataloguing the files on a phone. $subject Reply with ONLY one JSON object:
 {"folder":"...","caption":"...","tags":["..."]}
-- folder: the main SUBJECT or ACTIVITY of the picture, as a 1-3 word Title Case topic (examples: Selfies, Pets, Recipes, Football, Coding, Chats, Travel, Fashion, Memes, Cars, School Notes).
-- Never use a brand, company, app, carrier, country or a person's name as the folder. Never use "Photos", "Images" or "Screenshots".
+- folder: the main SUBJECT or ACTIVITY, as a 1-3 word Title Case topic (examples: Selfies, Pets, Recipes, Football, Coding, Chats, Travel, Fashion, Memes, Cars, School Notes, Music, Voice Notes, Reports).
+- Never use a brand, company, app, carrier, country or a person's name as the folder. Never use "Photos", "Images", "Videos", "Files" or "Screenshots".
 - If it is a screenshot, the folder is what the screenshot is ABOUT, not the app it comes from.
-- caption: one sentence saying what the picture shows.
-- tags: 5 to 8 lowercase words (objects, scene, activity, mood; add the app name if it is a screenshot).
+- caption: one sentence saying what it is or shows.
+- tags: 5 to 8 lowercase words (objects, scene, activity, mood, subject; add the app name if it is a screenshot).
 Existing folders: ${if (folders.isEmpty()) "none yet" else folders.joinToString(", ")} (reuse one ONLY if it clearly fits).
-Text read from the image (may be small or unimportant): "${ocrHint.replace('"', ' ').replace('\n', ' ')}"
+$extra
 """.trimIndent()
 
-    private fun prepare(ctx: Context, uri: Uri): File? {
-        val bmp = Extractors.decodeScaled(ctx, uri, 448) ?: return null
+    private fun saveJpeg(ctx: Context, bmp: Bitmap): File {
         val longest = maxOf(bmp.width, bmp.height).toFloat()
         val k = if (longest > 448f) 448f / longest else 1f
         val scaled = if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true) else bmp
         val f = File(ctx.cacheDir, "vision.jpg")
         FileOutputStream(f).use { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-        if (scaled !== bmp) scaled.recycle(); bmp.recycle()
+        if (scaled !== bmp) scaled.recycle()
         return f
     }
 
-    suspend fun describe(ctx: Context, uri: Uri, ocrHint: String, folders: Collection<String>, classifier: Classifier): VisionResult? =
+    private fun hint(t: String) = t.replace('"', ' ').replace('\n', ' ')
+
+    suspend fun describeImage(ctx: Context, uri: Uri, ocrHint: String, folders: Collection<String>, classifier: Classifier) =
+        ask(ctx, Extractors.decodeScaled(ctx, uri, 448), "Look at the picture.",
+            "Text read from the image (may be small or unimportant): \"${hint(ocrHint)}\"", folders, classifier)
+
+    suspend fun describeFrame(ctx: Context, bmp: Bitmap?, subject: String, extra: String, folders: Collection<String>, classifier: Classifier) =
+        if (bmp == null) null else ask(ctx, bmp, subject, hint(extra), folders, classifier)
+
+    suspend fun describeText(ctx: Context, kind: String, text: String, folders: Collection<String>, classifier: Classifier) =
+        ask(ctx, null, "Read the text below, which comes from $kind.", "Text: \"${hint(text)}\"", folders, classifier)
+
+    private suspend fun ask(ctx: Context, bmp: Bitmap?, subject: String, extra: String, folders: Collection<String>, classifier: Classifier): VisionResult? =
         lock.withLock {
             try {
                 Guard.run(ctx, "vision") {
-                    val img = prepare(ctx, uri) ?: return@run null
+                    val img = bmp?.let { saveJpeg(ctx, it) }
+                    bmp?.recycle()
                     val h = ensureLoaded(ctx)
                     val result = CompletableDeferred<String>()
                     val sb = StringBuilder()
@@ -101,7 +113,8 @@ Text read from the image (may be small or unimportant): "${ocrHint.replace('"', 
                             }
                         }
                     }
-                    h.predict(prompt(folders, ocrHint), imagePath = Uri.fromFile(img).toString())
+                    val p = prompt(subject, folders, extra)
+                    if (img != null) h.predict(p, imagePath = Uri.fromFile(img).toString()) else h.predict(p)
                     val raw = try { withTimeout(240_000) { result.await() } } catch (_: TimeoutCancellationException) { lastError = "timed out"; "" }
                     job.cancel()
                     try { h.stopPrediction() } catch (_: Exception) {}

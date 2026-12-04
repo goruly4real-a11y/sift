@@ -4,11 +4,15 @@ import android.app.ActivityManager
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import app.sift.Config
 import app.sift.ai.*
 import app.sift.data.*
+import app.sift.extract.Docs
 import app.sift.extract.Extractors
 import app.sift.extract.SherpaTranscriber
 import kotlinx.coroutines.Dispatchers
@@ -51,35 +55,52 @@ class Pipeline(private val ctx: Context) {
             for (c in scan(limit)) {
                 if (!MemoryGuard.ok(ctx, if (lenient) 150 else 600)) { lastStop = "memory"; break }
                 val t0 = System.nanoTime()
-                val text = when (c.type) {
-                    "image" -> Extractors.image(ctx, c.uri)
-                    "video" -> Extractors.video(ctx, c.uri)
-                    else -> Extractors.audio(ctx, c.uri)
+
+                // ---- 1) read the item: text, labels, a frame or page to look at
+                var text = ""; var transcript = ""; var frame: Bitmap? = null
+                when (c.type) {
+                    "image" -> text = Extractors.image(ctx, c.uri)
+                    "video" -> { text = Extractors.video(ctx, c.uri); if (useVision) frame = Extractors.videoFrame(ctx, c.uri) }
+                    "audio" -> { transcript = Extractors.audio(ctx, c.uri); text = (Extractors.audioMeta(ctx, c.uri) + "\n" + transcript).trim() }
+                    else -> { val d = Docs.read(ctx, c.uri, c.name, c.mime); frame = d.page; text = if (d.page != null) Extractors.ocrOf(d.page) else d.text }
                 }
                 val t1 = System.nanoTime()
                 val ev = Evidence.parse(text)
                 val view = tagMap.entries.sortedByDescending { it.value.values.sum() }
                     .associate { e -> e.key to e.value.entries.sortedByDescending { it.value }.map { it.key } }
+                val folders = view.keys.take(8)
+                val ext = Docs.ext(c.name)
 
-                // 1) folder: rules -> meaning match -> small LLM (text-rich items only; sees photo labels too; validated)
-                val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
-                val visionHere = useVision && c.type == "image"
-                var decided: Verdict? = rt.route(c.type, text, c.name, textOnly = visionHere)
-                if (decided == null && visionHere) {
-                    decided = Vision.describe(ctx, c.uri, ev.body.take(300), view.keys.take(8), classifier)
-                        ?.let { Verdict(it.folder, it.caption, it.tags) }
-                        ?: rt.route(c.type, text, c.name)            // vision failed: fall back to rules / meaning match
+                // ---- 2) decide the folder. Every item is looked at; nothing is skipped for speed.
+                var decided: Verdict? = when {
+                    c.type == "doc" && ext in setOf("apk", "xapk") -> Verdict("Apps & Installers", c.name, listOf("apk", "installer"))
+                    c.type == "doc" && ext in setOf("zip", "rar", "7z", "tar", "gz") -> Verdict("Archives", c.name, listOf("archive", ext))
+                    c.type == "doc" && ext == "epub" -> Verdict("Books & Reading", c.name, listOf("book", "epub"))
+                    c.type == "audio" && transcript.length < 20 -> Verdict("Music & Songs", text.ifBlank { c.name }.replace('\n', ' ').take(90), emptyList())
+                    else -> rt.route(c.type, text, c.name, textOnly = useVision)       // IDs, code, payments (text-only rules)
                 }
+                if (decided == null && useVision) {
+                    val r = when (c.type) {
+                        "image" -> Vision.describeImage(ctx, c.uri, ev.body.take(300), folders, classifier)
+                        "video" -> Vision.describeFrame(ctx, frame, "Look at this frame from a video.", "Video transcript and on-screen text: \"${text.take(500)}\"", folders, classifier)
+                        "doc" -> if (frame != null) Vision.describeFrame(ctx, frame, "Look at the first page of a document.", "Text read from it: \"${ev.body.take(400)}\"", folders, classifier)
+                                 else Vision.describeText(ctx, "a document called ${c.name}", ev.body.take(1200), folders, classifier)
+                        else -> Vision.describeText(ctx, "an audio recording transcript", transcript.take(1200), folders, classifier)
+                    }
+                    decided = r?.let { Verdict(it.folder, it.caption, it.tags) }
+                }
+                if (decided == null) decided = rt.route(c.type, text, c.name)          // vision unavailable/failed: rules + meaning match
+                val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
                 var v: Verdict = decided
-                    ?: if (ev.body.length >= 40) classifier.classify(c.type, c.name, llmText, view)
+                    ?: if (ev.body.length >= 40 && ready) classifier.classify(c.type, c.name, llmText, view)
                         .let { r -> if (rt.supported(r, text)) r else r.copy(folder = "Unsorted") }
                     else Verdict("Unsorted", ev.body.ifBlank { c.name }.take(90), Classifier.cleanTags(ev.labels.take(3), ""))
 
-                // 2) tags that fit THIS kind of content
+                // ---- 3) tags that fit THIS kind of content
                 v = v.copy(tags = Tagger.forItem(v.folder, ev, c.name, v.tags))
                 val vec = emb.embed("${v.folder}. ${v.summary}. ${v.tags.joinToString(" ")}. $text".take(1500))
 
-                // 3) sets: screenshots saved seconds apart that look alike (slideshow steps) stay together
+                // ---- 4) sets: screenshots saved seconds apart that look alike (slideshow steps) stay together
                 val m = if (c.type == "image" && !c.path.startsWith("DCIM/Camera")) matchSeries(c, v, vec) else emptyList()
                 var seriesId: Long? = null; var seriesTitle: String? = null
                 if (m.isNotEmpty()) {
@@ -125,13 +146,17 @@ class Pipeline(private val ctx: Context) {
     private suspend fun scan(limit: Int): List<Candidate> {
         val found = mutableListOf<Candidate>()
         val includeCamera = Config.camera(ctx)
-        val known = dao.allSourceUris().toHashSet()          // one query instead of one per photo
-        val bases = listOf("image" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        val known = dao.allSourceUris().toHashSet()          // one query instead of one per file
+        val bases = mutableListOf("image" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             "video" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "audio" to MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+        val docsAllowed = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+        if (docsAllowed) bases += "doc" to MediaStore.Files.getContentUri("external")
         for ((type, base) in bases) {
             val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
                 MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED)
-            ctx.contentResolver.query(base, proj, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+            val sel = if (type == "doc") "${MediaStore.MediaColumns.MIME_TYPE} IN (${Docs.MIMES.joinToString(",") { "?" }})" else null
+            val args = if (type == "doc") Docs.MIMES.toTypedArray() else null
+            ctx.contentResolver.query(base, proj, sel, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
                 while (c.moveToNext() && found.size < limit) {
                     val path = c.getString(3) ?: ""
                     if (path.contains("/${Config.ROOT}/")) continue
@@ -151,6 +176,7 @@ class Pipeline(private val ctx: Context) {
         val collection = when (c.type) {
             "image" -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             "video" -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            "doc" -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             else -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
         val values = ContentValues().apply {

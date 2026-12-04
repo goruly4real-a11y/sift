@@ -2,7 +2,11 @@
 package app.sift.ui
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +42,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var resumeTick by mutableStateOf(0)
+    override fun onResume() { super.onResume(); resumeTick++ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Guard.installCrashHandler(this); Guard.onLaunch(this)
@@ -185,6 +192,13 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = { Guard.reenable(this@MainActivity); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
             }
             report?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) } }
+            val docsAllowed = remember(resumeTick) { Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager() }
+            if (!docsAllowed) {
+                Button(onClick = {
+                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                }) { Text("Allow documents access (PDF, Word, ZIP, APK…)") }
+                Text("Needed to sort files that aren't photos, videos or music.", style = MaterialTheme.typography.bodySmall)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(visionOn, { visionOn = it; Config.setVision(this@MainActivity, it); visionReady = VisionStore.ready(this@MainActivity) })
                 Spacer(Modifier.width(10.dp))
