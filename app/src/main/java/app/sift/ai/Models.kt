@@ -1,6 +1,7 @@
 package app.sift.ai
 
 import android.content.Context
+import app.sift.Config
 import app.sift.extract.SherpaTranscriber
 import app.sift.extract.SpeechModel
 import kotlinx.coroutines.Dispatchers
@@ -59,14 +60,15 @@ object Models {
 
     private fun mb(f: File) = if (f.exists()) f.length() / 1_000_000 else 0L
     private fun dirMb(d: File) = if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1_000_000 else 0L
-    fun sizesLabel(ctx: Context) = "AI ${mb(ModelStore.llmFile(ctx))} MB · search ${mb(ModelStore.embedderFile(ctx))} MB · speech ${dirMb(SpeechModel.dir(ctx))} MB"
+    fun sizesLabel(ctx: Context) = "AI ${mb(ModelStore.llmFile(ctx))} MB · search ${mb(ModelStore.embedderFile(ctx))} MB · speech ${dirMb(SpeechModel.dir(ctx))} MB · vision ${VisionStore.allFiles(ctx).sumOf { mb(it) }} MB"
 
     /** Deletes every downloaded model (and half-finished downloads). Your library is untouched. Returns MB freed. */
     suspend fun deleteAll(ctx: Context): Long = withContext(Dispatchers.IO) {
-        LlmHub.unload(); SherpaTranscriber.release()
+        LlmHub.unload(); SherpaTranscriber.release(); Vision.close()
         var bytes = 0L
         val llm = ModelStore.llmFile(ctx); val emb = ModelStore.embedderFile(ctx)
         listOf(llm, File(llm.path + ".part"), emb, File(emb.path + ".part")).forEach { if (it.exists()) { bytes += it.length(); it.delete() } }
+        VisionStore.allFiles(ctx).flatMap { listOf(it, File(it.path + ".part")) }.forEach { if (it.exists()) { bytes += it.length(); it.delete() } }
         val asr = SpeechModel.dir(ctx)
         if (asr.exists()) { bytes += asr.walkTopDown().filter { it.isFile }.sumOf { it.length() }; asr.deleteRecursively() }
         bytes / 1_000_000
@@ -77,6 +79,11 @@ object Models {
         if (!embedderReady(ctx)) ok = ok && Downloader.fetch(EMBEDDER_URL, ModelStore.embedderFile(ctx), "Search model", onStatus)
         if (ok && !ModelStore.llmReady(ctx)) ok = Downloader.fetch(LLM_URL, ModelStore.llmFile(ctx), "AI model", onStatus)
         if (ok && !SpeechModel.ready(ctx)) ok = SpeechModel.download(ctx, onStatus)
+        if (ok && Config.vision(ctx) && !VisionStore.ready(ctx)) {
+            val s = VisionStore.spec(ctx)
+            ok = Downloader.fetch(s.projUrl, VisionStore.projFile(ctx), "Vision projector", onStatus) &&
+                Downloader.fetch(s.modelUrl, VisionStore.modelFile(ctx), "Vision model (${s.label})", onStatus)
+        }
         return ok
     }
 }

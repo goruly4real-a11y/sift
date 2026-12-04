@@ -29,6 +29,7 @@ object Diagnostics {
         appendLine("LLM file: ${if (ModelStore.llmFile(ctx).exists()) ModelStore.llmFile(ctx).length() / 1_000_000 else 0} MB")
         appendLine("Embedder file: ${if (ModelStore.embedderFile(ctx).exists()) ModelStore.embedderFile(ctx).length() / 1_000_000 else 0} MB")
         appendLine("Speech model ready: ${SpeechModel.ready(ctx)}")
+        appendLine("Vision: on=${Config.vision(ctx)} (${Config.visionChoice(ctx)}), files ready=${app.sift.ai.VisionStore.ready(ctx)}, last error: ${app.sift.ai.Vision.lastError.ifBlank { "none" }}")
         appendLine("Switched off after a crash: ${Guard.offList(ctx).ifEmpty { listOf("nothing") }.joinToString()}")
         Guard.trace(ctx)?.let { appendLine("\nLast Java error:\n$it") }
         if (Build.VERSION.SDK_INT >= 30) {

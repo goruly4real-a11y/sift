@@ -33,11 +33,12 @@ class Pipeline(private val ctx: Context) {
     /** "done" = nothing left to do, "memory" = stopped because the phone is low on RAM. */
     var lastStop: String = "done"
 
-    fun close() { embedder?.close(); embedder = null; router = null; SherpaTranscriber.release() }
+    fun close() { embedder?.close(); embedder = null; router = null; SherpaTranscriber.release(); Vision.close() }
 
     suspend fun runBatch(limit: Int, lenient: Boolean = false): Int = withContext(Dispatchers.Default) {
         lastStop = "done"
-        val ready = ModelStore.llmReady(ctx) && app.sift.Guard.enabled(ctx, "llm")
+        val useVision = Vision.available(ctx)
+        val ready = ModelStore.llmReady(ctx) && app.sift.Guard.enabled(ctx, "llm") && !useVision   // never hold two big models in RAM
         if (ready) LlmHub.acquire()
         val emb = embedder ?: Embedder(ctx).also { embedder = it }
         val rt = router ?: Router(emb).also { router = it }
@@ -62,7 +63,14 @@ class Pipeline(private val ctx: Context) {
 
                 // 1) folder: rules -> meaning match -> small LLM (text-rich items only; sees photo labels too; validated)
                 val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
-                var v = rt.route(c.type, text, c.name)
+                val visionHere = useVision && c.type == "image"
+                var decided: Verdict? = rt.route(c.type, text, c.name, textOnly = visionHere)
+                if (decided == null && visionHere) {
+                    decided = Vision.describe(ctx, c.uri, ev.body.take(300), view.keys.take(8), classifier)
+                        ?.let { Verdict(it.folder, it.caption, it.tags) }
+                        ?: rt.route(c.type, text, c.name)            // vision failed: fall back to rules / meaning match
+                }
+                var v: Verdict = decided
                     ?: if (ev.body.length >= 40) classifier.classify(c.type, c.name, llmText, view)
                         .let { r -> if (rt.supported(r, text)) r else r.copy(folder = "Unsorted") }
                     else Verdict("Unsorted", ev.body.ifBlank { c.name }.take(90), Classifier.cleanTags(ev.labels.take(3), ""))

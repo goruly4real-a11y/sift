@@ -175,7 +175,7 @@ class Router(private val embedder: Embedder) {
     }
 
     /** Fast, high-precision routing. Returns null when the evidence isn't clear -> caller falls back to the LLM or "Unsorted". */
-    fun route(type: String, text: String, name: String = ""): Verdict? {
+    fun route(type: String, text: String, name: String = "", textOnly: Boolean = false): Verdict? {
         val ev = Evidence.parse(text); val b = ev.body.lowercase(); val l = ev.labels.toSet()
         fun mk(folder: String, extra: List<String> = emptyList()): Verdict {
             val plat = if (Profiles.forFolder(folder).platform) Tagger.platform((name + " " + b).lowercase()).firstOrNull()?.let { "$it · " } ?: "" else ""
@@ -185,6 +185,14 @@ class Router(private val embedder: Embedder) {
                 else -> "$folder: ${ev.labels.take(3).joinToString(", ")}"
             }
             return Verdict(folder, summary.trim(), Classifier.cleanTags(extra, folder))
+        }
+        if (textOnly) {   // vision model decides everything except clear text-only categories
+            if (b.length >= 8) {
+                if (hits(b, CODE) >= 2) return mk("Code & Terminal", listOf("code"))
+                if (hits(b, DOC) >= 1) return mk("Documents & IDs", listOf("document", Tagger.docType(b)))
+                if (hits(b, MONEY) >= 2) return mk("Receipts & Payments", listOf("payment"))
+            }
+            return null
         }
         if (b.length >= 8) {
             if (hits(b, CODE) >= 2) return mk("Code & Terminal", listOf("code"))

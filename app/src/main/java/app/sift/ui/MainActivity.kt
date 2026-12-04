@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import app.sift.ai.ModelStore
 import app.sift.ai.Models
+import app.sift.ai.Vision
+import app.sift.ai.VisionStore
 import app.sift.extract.SpeechModel
 import app.sift.data.AppDb
 import app.sift.data.ItemOps
@@ -89,6 +91,9 @@ class MainActivity : ComponentActivity() {
         var mirror by remember { mutableStateOf(Config.mirror(this)) }
         var speechReady by remember { mutableStateOf(SpeechModel.ready(this@MainActivity)) }
         var embReady by remember { mutableStateOf(Models.embedderReady(this@MainActivity)) }
+        var visionOn by remember { mutableStateOf(Config.vision(this@MainActivity)) }
+        var visionChoice by remember { mutableStateOf(Config.visionChoice(this@MainActivity)) }
+        var visionReady by remember { mutableStateOf(VisionStore.ready(this@MainActivity)) }
         var confirmDelete by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf<String?>(null) }
         var off by remember { mutableStateOf(Guard.offList(this@MainActivity)) }
@@ -127,7 +132,7 @@ class MainActivity : ComponentActivity() {
         val dlMsg = dl?.progress?.getString("msg") ?: ""
         LaunchedEffect(dl?.state, dlMsg) {
             modelReady = ModelStore.llmReady(this@MainActivity); speechReady = SpeechModel.ready(this@MainActivity)
-            embReady = Models.embedderReady(this@MainActivity)
+            embReady = Models.embedderReady(this@MainActivity); visionReady = VisionStore.ready(this@MainActivity)
             if (dl?.state == androidx.work.WorkInfo.State.SUCCEEDED) onProgress()
         }
 
@@ -148,11 +153,11 @@ class MainActivity : ComponentActivity() {
                 Text(if (dl?.state == androidx.work.WorkInfo.State.ENQUEUED && dlMsg.isBlank()) "Waiting for a connection — will continue automatically…"
                      else "⬇ $dlMsg\nKeeps going if you leave this screen or close the app.")
                 OutlinedButton(onClick = { Scheduler.stopDownload(this@MainActivity) }) { Text("Cancel download") }
-            } else if (!(modelReady && speechReady && embReady)) {
+            } else if (!(modelReady && speechReady && embReady && (!visionOn || visionReady))) {
                 Button(enabled = !busy, onClick = {
                     if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
                     Scheduler.startDownload(this@MainActivity)
-                }) { Text("Download AI models (~670 MB, one time)") }
+                }) { Text(if (visionOn) "Download AI models (~${if (visionChoice == "smol") "1.3" else "2.2"} GB, one time)" else "Download AI models (~670 MB, one time)") }
                 Text("Partial downloads are kept, so tapping again resumes where it stopped.", style = MaterialTheme.typography.bodySmall)
             }
             Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
@@ -180,6 +185,19 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = { Guard.reenable(this@MainActivity); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
             }
             report?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) } }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(visionOn, { visionOn = it; Config.setVision(this@MainActivity, it); visionReady = VisionStore.ready(this@MainActivity) })
+                Spacer(Modifier.width(10.dp))
+                Text("Vision (BETA): the AI looks at the picture itself. Much smarter, slower, needs ~2 GB free RAM.")
+            }
+            if (visionOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = visionChoice == "qwen", onClick = { visionChoice = "qwen"; Config.setVisionChoice(this@MainActivity, "qwen"); visionReady = VisionStore.ready(this@MainActivity) }, label = { Text("Qwen3-VL 2B (best)") })
+                    FilterChip(selected = visionChoice == "smol", onClick = { visionChoice = "smol"; Config.setVisionChoice(this@MainActivity, "smol"); visionReady = VisionStore.ready(this@MainActivity) }, label = { Text("SmolVLM 500M (light)") })
+                }
+                Text(if (visionReady) "Vision model installed ✓. Tap Re-sort everything, then Organize now." else "Vision model not downloaded yet — tap Download AI models.", style = MaterialTheme.typography.bodySmall)
+                if (Vision.lastError.isNotBlank()) Text("Vision error: ${Vision.lastError}", color = Color(0xFFFFB347), style = MaterialTheme.typography.bodySmall)
+            }
             Text("Last run: ${RunStats.summary(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
             Text("Models on this phone: ${Models.sizesLabel(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled = !dlRunning && !running, onClick = { confirmDelete = true }) { Text("Delete downloaded models") }

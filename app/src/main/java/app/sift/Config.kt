@@ -11,5 +11,9 @@ object Config {
     fun setMirror(c: Context, v: Boolean) = sp(c).edit().putBoolean("mirror", v).apply()
     fun camera(c: Context) = sp(c).getBoolean("camera", true)
     fun setCamera(c: Context, v: Boolean) = sp(c).edit().putBoolean("camera", v).apply()
+    fun vision(c: Context) = sp(c).getBoolean("vision", false)
+    fun setVision(c: Context, v: Boolean) = sp(c).edit().putBoolean("vision", v).apply()
+    fun visionChoice(c: Context) = sp(c).getString("vchoice", "qwen") ?: "qwen"
+    fun setVisionChoice(c: Context, v: String) = sp(c).edit().putString("vchoice", v).apply()
     fun rootDir(type: String) = when (type) { "image" -> "Pictures"; "video" -> "Movies"; else -> "Music" }
 }

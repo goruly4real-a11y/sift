@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "app.sift"
     compileSdk = 35
-    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.7.1"
+    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.8"
         ndk { abiFilters += listOf("arm64-v8a") } }
     signingConfigs {
         // Fixed key committed on purpose (private repo, debug builds): every build is signed the same,
@@ -18,13 +18,15 @@ android {
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions { jvmTarget = "17"; freeCompilerArgs += "-Xskip-metadata-version-check" }   // llamacpp-kotlin is built with a newer Kotlin
     androidResources { noCompress += listOf("tflite", "task") }
+    packaging { jniLibs { pickFirsts += listOf("**/libc++_shared.so") } }
 }
 dependencies {
     val room = "2.6.1"
     implementation(files("libs/sherpa-onnx-1.13.7.aar"))   // downloaded by the GitHub workflow
     implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("io.github.ljcamargo:llamacpp-kotlin:0.4.0")   // llama.cpp for vision models (GGUF)
     implementation("androidx.room:room-runtime:$room")
     implementation("androidx.room:room-ktx:$room")
     ksp("androidx.room:room-compiler:$room")

@@ -8,14 +8,14 @@ import android.util.Log
  * the next launch sees the leftover marker and switches that component off, so the app stays usable and tells you what broke.
  */
 object Guard {
-    val COMPONENTS = listOf("embedder", "llm", "speech")
+    val COMPONENTS = listOf("embedder", "llm", "speech", "vision")
     private var launched = false
     private fun sp(c: Context) = c.getSharedPreferences("guard", Context.MODE_PRIVATE)
 
     fun enter(c: Context, comp: String) { sp(c).edit().putString("inflight", comp).commit() }
     fun exit(c: Context) { sp(c).edit().remove("inflight").commit() }
 
-    fun <T> run(c: Context, comp: String, block: () -> T): T {
+    inline fun <T> run(c: Context, comp: String, block: () -> T): T {
         enter(c, comp)
         try { return block() } finally { exit(c) }
     }
