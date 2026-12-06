@@ -13,7 +13,7 @@ object Config {
     fun setCamera(c: Context, v: Boolean) = sp(c).edit().putBoolean("camera", v).apply()
     fun vision(c: Context) = sp(c).getBoolean("vision", true)
     fun setVision(c: Context, v: Boolean) = sp(c).edit().putBoolean("vision", v).apply()
-    fun visionChoice(c: Context) = sp(c).getString("vchoice", "qwen") ?: "qwen"
+    fun visionChoice(c: Context): String = if (sp(c).getString("vchoice", "smol500") == "smol256") "smol256" else "smol500"
     fun setVisionChoice(c: Context, v: String) = sp(c).edit().putString("vchoice", v).apply()
     fun rootDir(type: String) = when (type) { "image" -> "Pictures"; "video" -> "Movies"; "doc" -> "Documents"; else -> "Music" }
 }

@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Guard.installCrashHandler(this); Guard.onLaunch(this)
+        Thread { try { VisionStore.deleteUnused(this) } catch (_: Exception) {} }.start()
         Scheduler.schedulePeriodic(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8E6BFF), background = Color(0xFF0E0E14),
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 Button(enabled = !busy, onClick = {
                     if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
                     Scheduler.startDownload(this@MainActivity)
-                }) { Text(if (visionOn) "Download AI models (~${if (visionChoice == "smol") "1.3" else "2.2"} GB, one time)" else "Download AI models (~670 MB, one time)") }
+                }) { Text(if (visionOn) "Download AI models (~${if (visionChoice == "smol256") "0.95" else "1.3"} GB, one time)" else "Download AI models (~670 MB, one time)") }
                 Text("Partial downloads are kept, so tapping again resumes where it stopped.", style = MaterialTheme.typography.bodySmall)
             }
             Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
@@ -189,7 +190,7 @@ class MainActivity : ComponentActivity() {
             if (off.isNotEmpty()) Text("⚠ Switched off after a crash: ${off.joinToString()}. The app keeps working without it.", color = Color(0xFFFFB347))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { report = Diagnostics.report(this@MainActivity) }) { Text("Crash report") }
-                OutlinedButton(onClick = { Guard.reenable(this@MainActivity); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
+                OutlinedButton(onClick = { Guard.reenable(this@MainActivity); Vision.reset(); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
             }
             report?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) } }
             val docsAllowed = remember(resumeTick) { Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager() }
@@ -202,16 +203,23 @@ class MainActivity : ComponentActivity() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(visionOn, { visionOn = it; Config.setVision(this@MainActivity, it); visionReady = VisionStore.ready(this@MainActivity) })
                 Spacer(Modifier.width(10.dp))
-                Text("Vision (BETA): the AI looks at the picture itself. Much smarter, slower, needs ~2 GB free RAM.")
+                Text("Vision (BETA): the AI looks at the picture itself. Much smarter, slower. Needs about 1 GB free RAM.")
             }
             if (visionOn) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = visionChoice == "qwen", onClick = { visionChoice = "qwen"; Config.setVisionChoice(this@MainActivity, "qwen"); visionReady = VisionStore.ready(this@MainActivity) }, label = { Text("Qwen3-VL 2B (best)") })
-                    FilterChip(selected = visionChoice == "smol", onClick = { visionChoice = "smol"; Config.setVisionChoice(this@MainActivity, "smol"); visionReady = VisionStore.ready(this@MainActivity) }, label = { Text("SmolVLM 500M (light)") })
+                    FilterChip(selected = visionChoice == "smol500", onClick = {
+                        visionChoice = "smol500"; Config.setVisionChoice(this@MainActivity, "smol500")
+                        scope.launch { withContext(Dispatchers.IO) { VisionStore.deleteUnused(this@MainActivity) }; visionReady = VisionStore.ready(this@MainActivity) }
+                    }, label = { Text("SmolVLM 500M (better)") })
+                    FilterChip(selected = visionChoice == "smol256", onClick = {
+                        visionChoice = "smol256"; Config.setVisionChoice(this@MainActivity, "smol256")
+                        scope.launch { withContext(Dispatchers.IO) { VisionStore.deleteUnused(this@MainActivity) }; visionReady = VisionStore.ready(this@MainActivity) }
+                    }, label = { Text("SmolVLM 256M (fastest)") })
                 }
                 Text(if (visionReady) "Vision model installed ✓. Tap Re-sort everything, then Organize now." else "Vision model not downloaded yet — tap Download AI models.", style = MaterialTheme.typography.bodySmall)
                 if (Vision.lastError.isNotBlank()) Text("Vision error: ${Vision.lastError}", color = Color(0xFFFFB347), style = MaterialTheme.typography.bodySmall)
             }
+            Text("Vision status: ${Vision.status(this@MainActivity)}", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E6BFF))
             Text("Last run: ${RunStats.summary(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
             Text("Models on this phone: ${Models.sizesLabel(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled = !dlRunning && !running, onClick = { confirmDelete = true }) { Text("Delete downloaded models") }

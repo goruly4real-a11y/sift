@@ -87,7 +87,12 @@ class Pipeline(private val ctx: Context) {
                                  else Vision.describeText(ctx, "a document called ${c.name}", ev.body.take(1200), folders, classifier)
                         else -> Vision.describeText(ctx, "an audio recording transcript", transcript.take(1200), folders, classifier)
                     }
-                    decided = r?.let { Verdict(it.folder, it.caption, it.tags) }
+                    decided = r?.let {
+                        if (it.folder.isNotBlank()) Verdict(it.folder, it.caption, Classifier.cleanTags(it.tags + Tagger.keywords(it.caption, 4), it.folder))
+                        else (rt.route(c.type, text + "\n" + it.caption, c.name)?.copy(summary = it.caption)
+                            ?: Verdict("Unsorted", it.caption, Tagger.keywords(it.caption, 6)))
+                    }
+                    if (r != null) RunStats.visionOk++ else RunStats.visionFail++
                 }
                 if (decided == null) decided = rt.route(c.type, text, c.name)          // vision unavailable/failed: rules + meaning match
                 val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
