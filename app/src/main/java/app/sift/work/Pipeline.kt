@@ -42,7 +42,8 @@ class Pipeline(private val ctx: Context) {
     suspend fun runBatch(limit: Int, lenient: Boolean = false): Int = withContext(Dispatchers.Default) {
         lastStop = "done"
         val useVision = Vision.available(ctx)
-        val ready = ModelStore.llmReady(ctx) && app.sift.Guard.enabled(ctx, "llm") && !useVision   // never hold two big models in RAM
+        val ready = ModelStore.llmReady(ctx) && app.sift.Guard.enabled(ctx, "llm")
+        if (useVision) Vision.acquire()
         if (ready) LlmHub.acquire()
         val emb = embedder ?: Embedder(ctx).also { embedder = it }
         val rt = router ?: Router(emb).also { router = it }
@@ -71,30 +72,24 @@ class Pipeline(private val ctx: Context) {
                 val folders = view.keys.take(8)
                 val ext = Docs.ext(c.name)
 
-                // ---- 2) decide the folder. Every item is looked at; nothing is skipped for speed.
+                // ---- 2) decide the folder. The visual AI looks at every picture (and a frame of every video).
+                val clip: VisionResult? = if (useVision) when (c.type) {
+                    "image" -> Vision.classifyUri(ctx, c.uri)
+                    "video" -> Vision.classifyBitmap(ctx, frame)
+                    else -> null
+                } else null
+                if (useVision && (c.type == "image" || c.type == "video")) { if (clip != null) RunStats.visionOk++ else RunStats.visionFail++ }
+                val strongText = ev.body.length >= 40          // real words on screen: the text rules + meaning match are very accurate
                 var decided: Verdict? = when {
                     c.type == "doc" && ext in setOf("apk", "xapk") -> Verdict("Apps & Installers", c.name, listOf("apk", "installer"))
                     c.type == "doc" && ext in setOf("zip", "rar", "7z", "tar", "gz") -> Verdict("Archives", c.name, listOf("archive", ext))
                     c.type == "doc" && ext == "epub" -> Verdict("Books & Reading", c.name, listOf("book", "epub"))
                     c.type == "audio" && transcript.length < 20 -> Verdict("Music & Songs", text.ifBlank { c.name }.replace('\n', ' ').take(90), emptyList())
-                    else -> rt.route(c.type, text, c.name, textOnly = useVision)       // IDs, code, payments (text-only rules)
+                    else -> rt.route(c.type, text, c.name, textOnly = useVision && !strongText)    // no text: only ID / code / payment rules
                 }
-                if (decided == null && useVision) {
-                    val r = when (c.type) {
-                        "image" -> Vision.describeImage(ctx, c.uri, ev.body.take(300), folders, classifier)
-                        "video" -> Vision.describeFrame(ctx, frame, "Look at this frame from a video.", "Video transcript and on-screen text: \"${text.take(500)}\"", folders, classifier)
-                        "doc" -> if (frame != null) Vision.describeFrame(ctx, frame, "Look at the first page of a document.", "Text read from it: \"${ev.body.take(400)}\"", folders, classifier)
-                                 else Vision.describeText(ctx, "a document called ${c.name}", ev.body.take(1200), folders, classifier)
-                        else -> Vision.describeText(ctx, "an audio recording transcript", transcript.take(1200), folders, classifier)
-                    }
-                    decided = r?.let {
-                        if (it.folder.isNotBlank()) Verdict(it.folder, it.caption, Classifier.cleanTags(it.tags + Tagger.keywords(it.caption, 4), it.folder))
-                        else (rt.route(c.type, text + "\n" + it.caption, c.name)?.copy(summary = it.caption)
-                            ?: Verdict("Unsorted", it.caption, Tagger.keywords(it.caption, 6)))
-                    }
-                    if (r != null) RunStats.visionOk++ else RunStats.visionFail++
-                }
-                if (decided == null) decided = rt.route(c.type, text, c.name)          // vision unavailable/failed: rules + meaning match
+                if (decided == null && clip != null && clip.folder.isNotBlank()) decided = Verdict(clip.folder, clip.caption, clip.tags, clip.also)
+                if (decided == null) decided = rt.route(c.type, text, c.name)                  // fallback: rules + meaning match
+                frame?.recycle()
                 val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
                 var v: Verdict = decided
                     ?: if (ev.body.length >= 40 && ready) classifier.classify(c.type, c.name, llmText, view)
@@ -126,7 +121,7 @@ class Pipeline(private val ctx: Context) {
                 val newId = dao.insert(MediaItem(sourceUri = c.uri.toString(), type = c.type, name = c.name, folder = v.folder,
                     summary = v.summary, tags = v.tags.joinToString(","),
                     extractedText = if (v.folder == "Documents & IDs") "" else text.take(2000),
-                    outputUri = out?.toString(), embedding = vec.toBlob(), takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
+                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.toBlob(), takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
                     links = links.joinToString(",")))
                 if (seriesId != null && newId > 0) m.forEach { n ->
                     dao.setSeries(n.id, seriesId, seriesTitle)
@@ -137,7 +132,7 @@ class Pipeline(private val ctx: Context) {
                 RunStats.add(ctx, (t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, (t3 - t2) / 1_000_000)
                 done++
             }
-        } finally { if (ready) LlmHub.release() }
+        } finally { if (ready) LlmHub.release(); if (useVision) Vision.release() }
         done
     }
 

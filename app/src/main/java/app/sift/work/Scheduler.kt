@@ -10,6 +10,7 @@ import app.sift.Guard
 import app.sift.ai.LlmHub
 import app.sift.ai.ModelStore
 import app.sift.ai.Models
+import app.sift.ai.Vision
 import app.sift.data.ItemOps
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -49,6 +50,8 @@ class OrganizeNowWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx
         try { setForeground(info(0)) } catch (_: Exception) {}
         val useLlm = ModelStore.llmReady(applicationContext) && Guard.enabled(applicationContext, "llm")
         if (useLlm) LlmHub.acquire()          // keep the model loaded for the whole run
+        val useVision = Vision.available(applicationContext)
+        if (useVision) Vision.acquire()
         val pipeline = Pipeline(applicationContext)
         var reason = "everything is sorted"
         var waits = 0
@@ -69,7 +72,7 @@ class OrganizeNowWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx
             }
             if (isStopped) reason = "stopped by you"
         } finally {
-            pipeline.close(); if (useLlm) LlmHub.release(); RunStats.finish(applicationContext, reason)
+            pipeline.close(); if (useLlm) LlmHub.release(); if (useVision) Vision.release(); RunStats.finish(applicationContext, reason)
         }
         return Result.success(workDataOf("done" to total))
     }

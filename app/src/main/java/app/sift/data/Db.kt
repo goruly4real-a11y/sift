@@ -22,7 +22,9 @@ data class MediaItem(
     val takenAt: Long = 0,        // when the media was taken/saved (ms)
     val seriesId: Long? = null,   // items saved together (e.g. slideshow screenshots) share one id
     val seriesTitle: String? = null,
-    val links: String = "",        // extra folders this item ALSO appears in (one file, several folders)
+    val links: String = "",
+    val visual: ByteArray? = null,   // CLIP image vector: lets you search pictures by describing them
+        // extra folders this item ALSO appears in (one file, several folders)
     val processedAt: Long = System.currentTimeMillis()
 )
 
@@ -66,14 +68,14 @@ interface MediaDao {
     @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
 }
 
-@Database(entities = [MediaItem::class], version = 4, exportSchema = false)
+@Database(entities = [MediaItem::class], version = 5, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): MediaDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigration().build().also { inst = it }
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).fallbackToDestructiveMigration().build().also { inst = it }
         }
     }
 }
@@ -88,6 +90,10 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
 
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE media ADD COLUMN links TEXT NOT NULL DEFAULT ''") }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE media ADD COLUMN visual BLOB") }
 }
 
 fun FloatArray.toBlob(): ByteArray { val b = ByteBuffer.allocate(size * 4); forEach { b.putFloat(it) }; return b.array() }

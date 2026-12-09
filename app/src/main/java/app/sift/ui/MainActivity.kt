@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 Button(enabled = !busy, onClick = {
                     if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
                     Scheduler.startDownload(this@MainActivity)
-                }) { Text(if (visionOn) "Download AI models (~${if (visionChoice == "smol256") "0.95" else "1.3"} GB, one time)" else "Download AI models (~670 MB, one time)") }
+                }) { Text(if (visionOn) "Download AI models (~0.83 GB, one time)" else "Download AI models (~670 MB, one time)") }
                 Text("Partial downloads are kept, so tapping again resumes where it stopped.", style = MaterialTheme.typography.bodySmall)
             }
             Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
@@ -203,20 +203,10 @@ class MainActivity : ComponentActivity() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(visionOn, { visionOn = it; Config.setVision(this@MainActivity, it); visionReady = VisionStore.ready(this@MainActivity) })
                 Spacer(Modifier.width(10.dp))
-                Text("Vision (BETA): the AI looks at the picture itself. Much smarter, slower. Needs about 1 GB free RAM.")
+                Text("Visual AI: recognizes what is IN a picture (selfie, gorilla, food…) even with no text, in ~0.2 s. Small download (~155 MB).")
             }
             if (visionOn) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = visionChoice == "smol500", onClick = {
-                        visionChoice = "smol500"; Config.setVisionChoice(this@MainActivity, "smol500")
-                        scope.launch { withContext(Dispatchers.IO) { VisionStore.deleteUnused(this@MainActivity) }; visionReady = VisionStore.ready(this@MainActivity) }
-                    }, label = { Text("SmolVLM 500M (better)") })
-                    FilterChip(selected = visionChoice == "smol256", onClick = {
-                        visionChoice = "smol256"; Config.setVisionChoice(this@MainActivity, "smol256")
-                        scope.launch { withContext(Dispatchers.IO) { VisionStore.deleteUnused(this@MainActivity) }; visionReady = VisionStore.ready(this@MainActivity) }
-                    }, label = { Text("SmolVLM 256M (fastest)") })
-                }
-                Text(if (visionReady) "Vision model installed ✓. Tap Re-sort everything, then Organize now." else "Vision model not downloaded yet — tap Download AI models.", style = MaterialTheme.typography.bodySmall)
+                Text(if (visionReady) "Visual AI installed ✓. Tap Re-sort everything, then Organize now." else "Vision model not downloaded yet — tap Download AI models.", style = MaterialTheme.typography.bodySmall)
                 if (Vision.lastError.isNotBlank()) Text("Vision error: ${Vision.lastError}", color = Color(0xFFFFB347), style = MaterialTheme.typography.bodySmall)
             }
             Text("Vision status: ${Vision.status(this@MainActivity)}", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E6BFF))

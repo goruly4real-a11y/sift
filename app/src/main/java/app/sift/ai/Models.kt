@@ -80,9 +80,9 @@ object Models {
         if (ok && !ModelStore.llmReady(ctx)) ok = Downloader.fetch(LLM_URL, ModelStore.llmFile(ctx), "AI model", onStatus)
         if (ok && !SpeechModel.ready(ctx)) ok = SpeechModel.download(ctx, onStatus)
         if (ok && Config.vision(ctx) && !VisionStore.ready(ctx)) {
-            val s = VisionStore.spec(ctx)
-            ok = Downloader.fetch(s.projUrl, VisionStore.projFile(ctx), "Vision projector", onStatus) &&
-                Downloader.fetch(s.modelUrl, VisionStore.modelFile(ctx), "Vision model (${s.label})", onStatus)
+            ok = Downloader.fetch(VisionStore.TOKENIZER_URL, VisionStore.tokenizer(ctx), "Visual AI: vocabulary", onStatus) &&
+                Downloader.fetch(VisionStore.TEXT_URL, VisionStore.text(ctx), "Visual AI: text model", onStatus) &&
+                Downloader.fetch(VisionStore.VISION_URL, VisionStore.vision(ctx), "Visual AI: picture model", onStatus)
         }
         return ok
     }
