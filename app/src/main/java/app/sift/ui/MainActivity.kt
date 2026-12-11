@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = { report = Diagnostics.report(this@MainActivity) }) { Text("Crash report") }
                 OutlinedButton(onClick = { Guard.reenable(this@MainActivity); Vision.reset(); off = Guard.offList(this@MainActivity); report = null }) { Text("Re-enable AI") }
             }
+            OutlinedButton(onClick = { report = "Testing the visual AI…"; scope.launch { report = Vision.selfTest(this@MainActivity) } }) { Text("Test visual AI") }
             report?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) } }
             val docsAllowed = remember(resumeTick) { Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager() }
             if (!docsAllowed) {

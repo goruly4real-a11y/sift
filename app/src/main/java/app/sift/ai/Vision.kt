@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import app.sift.Config
 import app.sift.Guard
@@ -53,6 +54,9 @@ object VisionStore {
  */
 object Vision {
     @Volatile var lastError: String = ""
+    @Volatile private var firstError: String = ""      // the FIRST failure is the informative one (later ones are just echoes)
+    @Volatile private var initFailed = false           // native library / class could not start: stop retrying for every picture
+    private var nativeLoaded = false
     private val lock = Any()
     private var refs = 0
     private var env: OrtEnvironment? = null
@@ -70,7 +74,30 @@ object Vision {
     }
 
     fun available(ctx: Context) = Config.vision(ctx) && VisionStore.ready(ctx) && Guard.enabled(ctx, "clip")
-    fun reset() { lastError = "" }
+    fun reset() { lastError = ""; firstError = ""; initFailed = false }
+
+    private fun describe(e: Throwable): String {
+        var s = "${e::class.java.simpleName}: ${e.message?.take(140)}"
+        var c = e.cause; var n = 0
+        while (c != null && n < 2) { s += " <- ${c::class.java.simpleName}: ${c.message?.take(140)}"; c = c.cause; n++ }
+        return s
+    }
+
+    private fun fail(e: Throwable): Nothing? {
+        val msg = describe(e)
+        if (firstError.isBlank()) firstError = msg
+        lastError = firstError
+        if (e is LinkageError || e.cause is LinkageError || e is ExceptionInInitializerError) initFailed = true
+        return null
+    }
+
+    /** Load the native libraries ourselves first, so a failure gives the real reason (not just NoClassDefFoundError). */
+    private fun loadNative() {
+        if (nativeLoaded) return
+        try { System.loadLibrary("onnxruntime") } catch (e: Throwable) { throw IllegalStateException("cannot load libonnxruntime.so: ${e.message}", e) }
+        try { System.loadLibrary("onnxruntime4j_jni") } catch (e: Throwable) { throw IllegalStateException("cannot load libonnxruntime4j_jni.so: ${e.message}", e) }
+        nativeLoaded = true
+    }
 
     /** Keep the models in memory while someone is using them. */
     fun acquire() = synchronized(lock) { refs++ }
@@ -85,6 +112,7 @@ object Vision {
 
     private fun ensure(ctx: Context) = synchronized(lock) {
         if (visionSession != null && textSession != null && tokenizer != null && labelVecs != null) return@synchronized
+        loadNative()
         val e = env ?: OrtEnvironment.getEnvironment().also { env = it }
         if (visionSession == null) visionSession = e.createSession(VisionStore.vision(ctx).absolutePath, OrtSession.SessionOptions().apply { setIntraOpNumThreads(3) })
         if (textSession == null) textSession = e.createSession(VisionStore.text(ctx).absolutePath, OrtSession.SessionOptions().apply { setIntraOpNumThreads(3) })
@@ -188,7 +216,7 @@ object Vision {
 
     /** Recognize one picture. Never throws; returns null if the visual AI is unavailable or fails. */
     suspend fun classifyBitmap(ctx: Context, bmp: Bitmap?): VisionResult? = withContext(Dispatchers.Default) {
-        if (bmp == null) return@withContext null
+        if (bmp == null || initFailed) return@withContext null
         try {
             Guard.run(ctx, "clip") {
                 ensure(ctx)
@@ -213,7 +241,7 @@ object Vision {
                     ranked.drop(1).filter { it.key.isNotBlank() && it.value >= 0.20f }.take(1).map { it.key }, emb)
             }
         } catch (e: Throwable) {
-            lastError = "${e::class.java.simpleName}: ${e.message?.take(120)}"; null
+            fail(e)
         }
     }
 
@@ -222,8 +250,31 @@ object Vision {
         return try { classifyBitmap(ctx, bmp) } finally { bmp.recycle() }
     }
 
+    /** One tap from Setup: runs every step on its own and reports exactly which one fails. */
+    suspend fun selfTest(ctx: Context): String = withContext(Dispatchers.Default) {
+        val sb = StringBuilder()
+        fun step(name: String, block: () -> String) {
+            try { sb.appendLine("✓ $name: ${block()}") }
+            catch (e: Throwable) { sb.appendLine("✗ $name: ${describe(e)}") }
+        }
+        initFailed = false
+        step("files") { "picture model ${VisionStore.vision(ctx).length() / 1_000_000} MB, text model ${VisionStore.text(ctx).length() / 1_000_000} MB, vocabulary ${VisionStore.tokenizer(ctx).length() / 1000} KB" }
+        Guard.run(ctx, "clip") {
+            step("load libonnxruntime.so + JNI") { loadNative(); "ok" }
+            step("ONNX Runtime start") { OrtEnvironment.getEnvironment().version }
+            step("open models + descriptions") { ensure(ctx); "ok, ${ClipLabels.all.size} descriptions ready" }
+            step("tokenizer") { tokenizer!!.encode("a photo of a dog").take(8).toString() }
+            step("text encoder") { "vector of ${encodeTexts(listOf("a dog")).first().size} numbers" }
+            step("picture encoder") {
+                val b = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888); b.eraseColor(Color.GRAY)
+                val v = encodeImage(b); b.recycle(); "vector of ${v?.size} numbers"
+            }
+        }
+        sb.toString()
+    }
+
     /** For search: turn "a gorilla" into a vector comparable with stored picture vectors. */
-    fun embedText(ctx: Context, query: String): FloatArray? = try {
+    fun embedText(ctx: Context, query: String): FloatArray? = if (initFailed) null else try {
         Guard.run(ctx, "clip") { ensure(ctx); encodeTexts(listOf(query)).firstOrNull() }
-    } catch (e: Throwable) { lastError = "${e::class.java.simpleName}: ${e.message?.take(120)}"; null }
+    } catch (e: Throwable) { fail(e) }
 }
