@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "app.sift"
     compileSdk = 35
-    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.9"
+    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.9.1"
         ndk { abiFilters += listOf("arm64-v8a") } }
     signingConfigs {
         // Fixed key committed on purpose (private repo, debug builds): every build is signed the same,
@@ -20,7 +20,10 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     androidResources { noCompress += listOf("tflite", "task") }
-    packaging { jniLibs { pickFirsts += listOf("**/libc++_shared.so", "**/libonnxruntime.so")   // sherpa-onnx (speech) and onnxruntime both ship it } }
+    packaging { jniLibs {
+        // sherpa-onnx (speech) and onnxruntime both ship libonnxruntime.so
+        pickFirsts += listOf("**/libc++_shared.so", "**/libonnxruntime.so")
+    } }
 }
 dependencies {
     val room = "2.6.1"
