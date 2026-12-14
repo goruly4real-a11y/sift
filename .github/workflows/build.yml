@@ -11,10 +11,21 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      - name: Fetch sherpa-onnx (speech) library
+      - name: Fetch sherpa-onnx (speech) and give its ONNX Runtime a private name
+        # The speech library ships its own ONNX Runtime 1.27.1 with versioned symbols (VERS_1.27.1), which clashes with the
+        # official 1.27.0 used by the visual AI. A same-length rename (libonnxruntime.so -> libonnxruntimx.so) in the library
+        # and in everything that needs it lets both versions live side by side.
         run: |
-          mkdir -p app/libs
-          curl -fL -o app/libs/sherpa-onnx-1.13.7.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/sherpa-onnx-1.13.7.aar
+          set -e
+          mkdir -p app/libs /tmp/sh
+          curl -fL -o /tmp/sh/s.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/sherpa-onnx-1.13.7.aar
+          unzip -q /tmp/sh/s.aar -d /tmp/sh/x
+          for d in /tmp/sh/x/jni/*/; do
+            ( cd "$d"
+              if [ -f libonnxruntime.so ]; then mv libonnxruntime.so libonnxruntimx.so; fi
+              for f in *.so; do LC_ALL=C perl -pi -e 's/libonnxruntime\.so/libonnxruntimx.so/g' "$f"; done )
+          done
+          ( cd /tmp/sh/x && zip -qr "$GITHUB_WORKSPACE/app/libs/sherpa-onnx-1.13.7.aar" . )
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
