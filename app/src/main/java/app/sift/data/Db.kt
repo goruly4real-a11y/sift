@@ -42,11 +42,24 @@ data class ItemRow(
 
 data class FolderCount(val folder: String, val n: Int)
 
+/** A picture you filed by hand: its visual fingerprint + the folder you chose. Kept even after "Re-sort everything". */
+@Entity(tableName = "lesson")
+data class Lesson(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val folder: String,
+    val visual: ByteArray,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface MediaDao {
+    @Insert suspend fun insertLesson(l: Lesson)
+    @Query("SELECT * FROM lesson") suspend fun lessons(): List<Lesson>
+    @Query("SELECT COUNT(*) FROM lesson") suspend fun lessonCount(): Int
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(item: MediaItem): Long
     @Query("SELECT COUNT(*) FROM media WHERE sourceUri = :uri") suspend fun exists(uri: String): Int
     @Query("SELECT sourceUri FROM media") suspend fun allSourceUris(): List<String>
+    @Query("UPDATE media SET outputUri = NULL") suspend fun clearOutputUris()
     @Query("UPDATE media SET links = :l WHERE id = :id") suspend fun updateLinks(id: Long, l: String)
     @Query("SELECT * FROM media WHERE deleted = 0") suspend fun all(): List<MediaItem>
     @Query("SELECT * FROM media WHERE id = :id") suspend fun get(id: Long): MediaItem?
@@ -68,14 +81,14 @@ interface MediaDao {
     @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
 }
 
-@Database(entities = [MediaItem::class], version = 5, exportSchema = false)
+@Database(entities = [MediaItem::class, Lesson::class], version = 6, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): MediaDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).fallbackToDestructiveMigration().build().also { inst = it }
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).fallbackToDestructiveMigration().build().also { inst = it }
         }
     }
 }
@@ -94,6 +107,12 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
 
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE media ADD COLUMN visual BLOB") }
+}
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `lesson` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `folder` TEXT NOT NULL, `visual` BLOB NOT NULL, `createdAt` INTEGER NOT NULL)")
+    }
 }
 
 fun FloatArray.toBlob(): ByteArray { val b = ByteBuffer.allocate(size * 4); forEach { b.putFloat(it) }; return b.array() }

@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "app.sift"
     compileSdk = 35
-    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "0.9.3"
+    defaultConfig { applicationId = "app.sift"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "1.0.1"
         ndk { abiFilters += listOf("arm64-v8a") } }
     signingConfigs {
         // Fixed key committed on purpose (private repo, debug builds): every build is signed the same,

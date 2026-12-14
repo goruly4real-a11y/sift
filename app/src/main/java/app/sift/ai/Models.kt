@@ -79,10 +79,11 @@ object Models {
         if (!embedderReady(ctx)) ok = ok && Downloader.fetch(EMBEDDER_URL, ModelStore.embedderFile(ctx), "Search model", onStatus)
         if (ok && !ModelStore.llmReady(ctx)) ok = Downloader.fetch(LLM_URL, ModelStore.llmFile(ctx), "AI model", onStatus)
         if (ok && !SpeechModel.ready(ctx)) ok = SpeechModel.download(ctx, onStatus)
-        if (ok && Config.vision(ctx) && !VisionStore.ready(ctx)) {
-            ok = Downloader.fetch(VisionStore.TOKENIZER_URL, VisionStore.tokenizer(ctx), "Visual AI: vocabulary", onStatus) &&
-                Downloader.fetch(VisionStore.TEXT_URL, VisionStore.text(ctx), "Visual AI: text model", onStatus) &&
-                Downloader.fetch(VisionStore.VISION_URL, VisionStore.vision(ctx), "Visual AI: picture model", onStatus)
+        if (ok && Config.vision(ctx) && !VisionStore.wantedReady(ctx)) {
+            val sp = VisionStore.wanted(ctx)
+            ok = Downloader.fetch(sp.tokenizerUrl, VisionStore.tokenizer(ctx, sp), "Visual AI: vocabulary", onStatus) &&
+                Downloader.fetch(sp.textUrl, VisionStore.text(ctx, sp), "Visual AI: text model (${sp.label})", onStatus) &&
+                Downloader.fetch(sp.visionUrl, VisionStore.vision(ctx, sp), "Visual AI: picture model (${sp.label})", onStatus)
         }
         return ok
     }

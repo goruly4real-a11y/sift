@@ -61,6 +61,17 @@ object ItemOps {
         dao(ctx).softDelete(id)
     }
 
+    /** A move made by YOU: also teaches the app (nearest-neighbour memory of your choices). */
+    suspend fun userMove(ctx: Context, id: Long, folder: String) { move(ctx, id, folder); learn(ctx, id, Classifier.cleanFolder(folder)) }
+    suspend fun userAddLink(ctx: Context, id: Long, folder: String) { addLink(ctx, id, folder); learn(ctx, id, Classifier.cleanFolder(folder)) }
+    suspend fun userMoveSeries(ctx: Context, seriesId: Long, folder: String) { dao(ctx).idsInSeries(seriesId).forEach { userMove(ctx, it, folder) } }
+
+    private suspend fun learn(ctx: Context, id: Long, folder: String) {
+        if (folder.isBlank()) return
+        val v = dao(ctx).get(id)?.visual ?: return
+        dao(ctx).insertLesson(Lesson(folder = folder, visual = v))
+    }
+
     suspend fun moveSeries(ctx: Context, seriesId: Long, newFolder: String) { dao(ctx).idsInSeries(seriesId).forEach { move(ctx, it, newFolder) } }
 
     /** Renaming into an existing folder name merges the two. */
@@ -85,5 +96,27 @@ object ItemOps {
             d.updateEmbedding(m.id, e.embed("${m.folder}. ${m.summary}. ${m.tags.replace(",", " ")}. ${m.extractedText}".take(1500)).toBlob()); n++
         }
         e.close(); n
+    }
+
+    /**
+     * Deletes every copy Sift ever put into the gallery (Pictures/Sift, Movies/Sift, Music/Sift, Documents/Sift).
+     * Your ORIGINAL photos are never touched. The library keeps working from the originals.
+     */
+    suspend fun removeMirroredCopies(ctx: Context): Int = withContext(Dispatchers.IO) {
+        val cr = ctx.contentResolver
+        var n = 0
+        val targets = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures",
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies",
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Music",
+            MediaStore.Files.getContentUri("external") to "Documents")
+        for ((uri, root) in targets) {
+            try { n += cr.delete(uri, "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("$root/${Config.ROOT}/%")) } catch (_: Exception) {}
+        }
+        dao(ctx).rows().forEach { r ->        // copies recorded in the library, in case the path search was refused
+            r.outputUri?.let { try { n += cr.delete(Uri.parse(it), null, null) } catch (_: Exception) {} }
+        }
+        dao(ctx).clearOutputUris()
+        n
     }
 }

@@ -51,6 +51,9 @@ class Pipeline(private val ctx: Context) {
         val classifier = Classifier(if (ready) { p -> LlmHub.generate(ctx, p) } else null)
         val tagMap = mutableMapOf<String, MutableMap<String, Int>>()
         dao.rows().forEach { r -> val m = tagMap.getOrPut(r.folder) { mutableMapOf() }; r.tagList().forEach { t -> m[t] = (m[t] ?: 0) + 1 } }
+        // what you taught it by filing pictures by hand (kept across Re-sort)
+        val lessons: List<Pair<String, FloatArray>> =
+            if (useVision) dao.lessons().mapNotNull { l -> Vision.unpack(ctx, l.visual)?.let { l.folder to it } } else emptyList()
         var done = 0
         try {
             for (c in scan(limit)) {
@@ -73,11 +76,12 @@ class Pipeline(private val ctx: Context) {
                 val ext = Docs.ext(c.name)
 
                 // ---- 2) decide the folder. The visual AI looks at every picture (and a frame of every video).
-                val clip: VisionResult? = if (useVision) when (c.type) {
+                val rawClip: VisionResult? = if (useVision) when (c.type) {
                     "image" -> Vision.classifyUri(ctx, c.uri)
                     "video" -> Vision.classifyBitmap(ctx, frame)
                     else -> null
                 } else null
+                val clip = rawClip?.let { Vision.refine(it, lessons) }
                 if (useVision && (c.type == "image" || c.type == "video")) { if (clip != null) RunStats.visionOk++ else RunStats.visionFail++ }
                 val strongText = ev.body.length >= 40          // real words on screen: the text rules + meaning match are very accurate
                 var decided: Verdict? = when {
@@ -121,7 +125,7 @@ class Pipeline(private val ctx: Context) {
                 val newId = dao.insert(MediaItem(sourceUri = c.uri.toString(), type = c.type, name = c.name, folder = v.folder,
                     summary = v.summary, tags = v.tags.joinToString(","),
                     extractedText = if (v.folder == "Documents & IDs") "" else text.take(2000),
-                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.toBlob(), takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
+                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.let { Vision.pack(ctx, it) }, takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
                     links = links.joinToString(",")))
                 if (seriesId != null && newId > 0) m.forEach { n ->
                     dao.setSeries(n.id, seriesId, seriesTitle)

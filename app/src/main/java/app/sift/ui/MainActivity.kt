@@ -100,9 +100,10 @@ class MainActivity : ComponentActivity() {
         var speechReady by remember { mutableStateOf(SpeechModel.ready(this@MainActivity)) }
         var embReady by remember { mutableStateOf(Models.embedderReady(this@MainActivity)) }
         var visionOn by remember { mutableStateOf(Config.vision(this@MainActivity)) }
-        var visionChoice by remember { mutableStateOf(Config.visionChoice(this@MainActivity)) }
-        var visionReady by remember { mutableStateOf(VisionStore.ready(this@MainActivity)) }
+        var clipModel by remember { mutableStateOf(Config.clipModel(this@MainActivity)) }
+        var visionReady by remember { mutableStateOf(VisionStore.wantedReady(this@MainActivity)) }
         var confirmDelete by remember { mutableStateOf(false) }
+        var confirmClean by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf<String?>(null) }
         var off by remember { mutableStateOf(Guard.offList(this@MainActivity)) }
         val wm = remember { WorkManager.getInstance(this@MainActivity) }
@@ -140,7 +141,7 @@ class MainActivity : ComponentActivity() {
         val dlMsg = dl?.progress?.getString("msg") ?: ""
         LaunchedEffect(dl?.state, dlMsg) {
             modelReady = ModelStore.llmReady(this@MainActivity); speechReady = SpeechModel.ready(this@MainActivity)
-            embReady = Models.embedderReady(this@MainActivity); visionReady = VisionStore.ready(this@MainActivity)
+            embReady = Models.embedderReady(this@MainActivity); visionReady = VisionStore.wantedReady(this@MainActivity)
             if (dl?.state == androidx.work.WorkInfo.State.SUCCEEDED) onProgress()
         }
 
@@ -155,7 +156,7 @@ class MainActivity : ComponentActivity() {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(mirror, { mirror = it; Config.setMirror(this@MainActivity, it) }); Spacer(Modifier.width(10.dp))
-                Text("Also create real folders in storage (uses extra space)")
+                Text("Also make real COPIES in the gallery folders (they show up as duplicates and change your gallery order). Keep this OFF to leave your gallery untouched.")
             }
             if (dlRunning) {
                 Text(if (dl?.state == androidx.work.WorkInfo.State.ENQUEUED && dlMsg.isBlank()) "Waiting for a connection — will continue automatically…"
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
                 Button(enabled = !busy, onClick = {
                     if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
                     Scheduler.startDownload(this@MainActivity)
-                }) { Text(if (visionOn) "Download AI models (~0.83 GB, one time)" else "Download AI models (~670 MB, one time)") }
+                }) { Text(if (visionOn) "Download AI models (~0.8 GB, one time)" else "Download AI models (~670 MB, one time)") }
                 Text("Partial downloads are kept, so tapping again resumes where it stopped.", style = MaterialTheme.typography.bodySmall)
             }
             Text(if (speechReady) "Speech model: installed ✓ (videos & audio get transcribed)" else "Speech model missing — reels and voice notes are sorted without what's said in them")
@@ -202,14 +203,36 @@ class MainActivity : ComponentActivity() {
                 Text("Needed to sort files that aren't photos, videos or music.", style = MaterialTheme.typography.bodySmall)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(visionOn, { visionOn = it; Config.setVision(this@MainActivity, it); visionReady = VisionStore.ready(this@MainActivity) })
+                Switch(visionOn, { visionOn = it; Config.setVision(this@MainActivity, it); visionReady = VisionStore.wantedReady(this@MainActivity) })
                 Spacer(Modifier.width(10.dp))
-                Text("Visual AI: recognizes what is IN a picture (selfie, gorilla, food…) even with no text, in ~0.2 s. Small download (~155 MB).")
+                Text("Visual AI: recognizes what is IN a picture (selfie, gorilla, food…) even with no text, in ~0.2 s. Small download (~100-155 MB). It also learns from the pictures you file by hand.")
             }
             if (visionOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = clipModel == "mclip2", onClick = {
+                        clipModel = "mclip2"; Config.setClipModel(this@MainActivity, "mclip2"); visionReady = VisionStore.wantedReady(this@MainActivity)
+                        scope.launch { withContext(Dispatchers.IO) { VisionStore.deleteUnused(this@MainActivity) } }
+                    }, label = { Text("Better: MobileCLIP (~100 MB)") })
+                    FilterChip(selected = clipModel == "clip32", onClick = {
+                        clipModel = "clip32"; Config.setClipModel(this@MainActivity, "clip32"); visionReady = VisionStore.wantedReady(this@MainActivity)
+                        scope.launch { withContext(Dispatchers.IO) { VisionStore.deleteUnused(this@MainActivity) } }
+                    }, label = { Text("Standard: CLIP B/32 (~155 MB)") })
+                }
                 Text(if (visionReady) "Visual AI installed ✓. Tap Re-sort everything, then Organize now." else "Vision model not downloaded yet — tap Download AI models.", style = MaterialTheme.typography.bodySmall)
                 if (Vision.lastError.isNotBlank()) Text("Vision error: ${Vision.lastError}", color = Color(0xFFFFB347), style = MaterialTheme.typography.bodySmall)
             }
+            OutlinedButton(enabled = !running, onClick = { confirmClean = true }) { Text("Remove Sift copies from my gallery") }
+            if (confirmClean) AlertDialog(onDismissRequest = { confirmClean = false }, title = { Text("Remove copies from the gallery?") },
+                text = { Text("Deletes the duplicate pictures, videos, music and documents Sift created in Pictures/Sift, Movies/Sift, Music/Sift and Documents/Sift. Your original files are NOT touched, and everything stays in the Sift library.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmClean = false
+                    scope.launch {
+                        val n = ItemOps.removeMirroredCopies(this@MainActivity)
+                        mirror = false; Config.setMirror(this@MainActivity, false)
+                        status = "Removed $n copies from your gallery"; onProgress()
+                    }
+                }) { Text("Remove copies") } },
+                dismissButton = { TextButton(onClick = { confirmClean = false }) { Text("Cancel") } })
             Text("Vision status: ${Vision.status(this@MainActivity)}", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E6BFF))
             Text("Last run: ${RunStats.summary(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
             Text("Models on this phone: ${Models.sizesLabel(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)

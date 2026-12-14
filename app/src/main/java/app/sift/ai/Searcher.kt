@@ -20,7 +20,7 @@ class Searcher(private val ctx: Context) {
         val items = dao.all().filter { it.embedding != null || it.visual != null }
         if (items.isEmpty()) return@withContext emptyList<MediaItem>()
         val text = items.map { it.embedding?.let { e -> cosine(q, e.toFloats()) } ?: 0f }
-        val pic = items.map { if (qv != null) it.visual?.let { v -> cosine(qv, v.toFloats()) } else null }
+        val pic = items.map { if (qv != null) it.visual?.let { v -> Vision.unpack(ctx, v)?.let { u -> cosine(qv, u) } } else null }
         fun z(xs: List<Float>): (Float) -> Float {
             val m = xs.average().toFloat(); val sd = Math.sqrt(xs.map { (it - m) * (it - m) }.average()).toFloat().coerceAtLeast(1e-4f)
             return { (it - m) / sd }

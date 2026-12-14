@@ -89,13 +89,13 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
 
     when (dialog) {
         "move" -> FolderPickerDialog(folders.filter { it != item.folder }, { f ->
-            dialog = ""; scope.launch { ItemOps.move(ctx, item.id, f); onChanged() }
+            dialog = ""; scope.launch { ItemOps.userMove(ctx, item.id, f); onChanged() }
         }, { dialog = "" })
         "moveset" -> FolderPickerDialog(folders.filter { it != item.folder }, { f ->
-            dialog = ""; scope.launch { item.seriesId?.let { ItemOps.moveSeries(ctx, it, f) }; onChanged() }
+            dialog = ""; scope.launch { item.seriesId?.let { ItemOps.userMoveSeries(ctx, it, f) }; onChanged() }
         }, { dialog = "" })
         "link" -> FolderPickerDialog(folders.filter { it != item.folder && it !in item.linkList() }, { f ->
-            dialog = ""; scope.launch { ItemOps.addLink(ctx, item.id, f); onChanged() }
+            dialog = ""; scope.launch { ItemOps.userAddLink(ctx, item.id, f); onChanged() }
         }, { dialog = "" }, "Also show in…")
         "unlink" -> FolderPickerDialog(item.linkList(), { f ->
             dialog = ""; scope.launch { ItemOps.removeLink(ctx, item.id, f); onChanged() }
