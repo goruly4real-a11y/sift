@@ -24,6 +24,7 @@ data class MediaItem(
     val seriesTitle: String? = null,
     val links: String = "",
     val visual: ByteArray? = null,   // CLIP image vector: lets you search pictures by describing them
+    val tagBlob: ByteArray? = null,  // up to 150 tags in 9 groups (100 visible + 50 hidden), packed by TagCodec
         // extra folders this item ALSO appears in (one file, several folders)
     val processedAt: Long = System.currentTimeMillis()
 )
@@ -51,8 +52,15 @@ data class Lesson(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+/** Every tag word is stored ONCE here; pictures only keep small numbers pointing at it. */
+@Entity(tableName = "tagdict", indices = [Index(value = ["tag"], unique = true)])
+data class TagEntry(@PrimaryKey val id: Int, val tag: String)
+
 @Dao
 interface MediaDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertTags(t: List<TagEntry>)
+    @Query("SELECT * FROM tagdict") suspend fun allTags(): List<TagEntry>
+    @Query("SELECT * FROM tagdict WHERE id IN (:ids)") suspend fun tagsByIds(ids: List<Int>): List<TagEntry>
     @Insert suspend fun insertLesson(l: Lesson)
     @Query("SELECT * FROM lesson") suspend fun lessons(): List<Lesson>
     @Query("SELECT COUNT(*) FROM lesson") suspend fun lessonCount(): Int
@@ -81,14 +89,14 @@ interface MediaDao {
     @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
 }
 
-@Database(entities = [MediaItem::class, Lesson::class], version = 6, exportSchema = false)
+@Database(entities = [MediaItem::class, Lesson::class, TagEntry::class], version = 7, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): MediaDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).fallbackToDestructiveMigration().build().also { inst = it }
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).fallbackToDestructiveMigration().build().also { inst = it }
         }
     }
 }
@@ -107,6 +115,14 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
 
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE media ADD COLUMN visual BLOB") }
+}
+
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE media ADD COLUMN tagBlob BLOB")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `tagdict` (`id` INTEGER NOT NULL, `tag` TEXT NOT NULL, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tagdict_tag` ON `tagdict` (`tag`)")
+    }
 }
 
 val MIGRATION_5_6 = object : Migration(5, 6) {

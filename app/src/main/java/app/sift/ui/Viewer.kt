@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package app.sift.ui
 
+import android.content.Context
 import android.content.Intent
 import android.media.MediaPlayer
 import android.net.Uri
@@ -10,6 +11,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontWeight
+import app.sift.ai.TagCodec
+import app.sift.ai.TagGroups
+import app.sift.data.AppDb
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -82,6 +88,7 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
                 if (item.linkList().isNotEmpty()) TextButton(onClick = { dialog = "unlink" }) { Text("Unlink") }
                 TextButton(onClick = { dialog = "rename" }) { Text("Rename") }
                 TextButton(onClick = { dialog = "tags" }) { Text("Tags") }
+                TextButton(onClick = { dialog = "alltags" }) { Text("All tags") }
                 TextButton(onClick = { dialog = "delete" }) { Text("Remove", color = Color(0xFFFF6B6B)) }
             }
         }
@@ -100,6 +107,7 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
         "unlink" -> FolderPickerDialog(item.linkList(), { f ->
             dialog = ""; scope.launch { ItemOps.removeLink(ctx, item.id, f); onChanged() }
         }, { dialog = "" }, "Remove from…")
+        "alltags" -> AllTagsDialog(ctx, item.id) { dialog = "" }
         "rename" -> TextDialog("Rename file", item.name, { n -> dialog = ""; scope.launch { ItemOps.rename(ctx, item.id, n); onChanged() } }, { dialog = "" })
         "tags" -> TextDialog("Tags (comma separated)", item.tags.replace(",", ", "), { t ->
             dialog = ""; scope.launch { ItemOps.setTags(ctx, item.id, t.split(",")); onChanged() }
@@ -154,4 +162,42 @@ private fun AudioPlayer(uri: Uri) {
             Text(if (playing) "Pause" else "Play")
         }
     }
+}
+
+
+/** Shows every tag of the picture: 9 groups, visible ones first, hidden ones underneath. */
+@Composable
+private fun AllTagsDialog(ctx: Context, id: Long, onDismiss: () -> Unit) {
+    var groups by remember { mutableStateOf<List<Triple<String, List<String>, List<String>>>?>(null) }
+    LaunchedEffect(id) {
+        groups = withContext(Dispatchers.IO) {
+            val dao = AppDb.get(ctx).dao()
+            val blob = dao.get(id)?.tagBlob ?: return@withContext emptyList()
+            val dec = TagCodec.decode(blob) ?: return@withContext emptyList()
+            val ids = (dec.first.flatten() + dec.second.flatten()).distinct()
+            val names = dao.tagsByIds(ids).associate { it.id to it.tag }
+            TagGroups.NAMES.indices.map { g ->
+                Triple(TagGroups.NAMES[g], dec.first[g].mapNotNull { names[it] }, dec.second[g].mapNotNull { names[it] })
+            }
+        }
+    }
+    val total = groups?.sumOf { it.second.size + it.third.size } ?: 0
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(if (groups == null) "Tags" else "All tags ($total)") },
+        text = {
+            when {
+                groups == null -> CircularProgressIndicator()
+                groups!!.isEmpty() -> Text("No extended tags for this item yet. Tap Re-sort everything in Setup.")
+                else -> androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    groups!!.forEach { (name, vis, hid) ->
+                        if (vis.isNotEmpty() || hid.isNotEmpty()) {
+                            Text("$name  (${vis.size} + ${hid.size} hidden)", fontWeight = FontWeight.Bold)
+                            if (vis.isNotEmpty()) Text(vis.joinToString("  ·  "))
+                            if (hid.isNotEmpty()) Text("hidden: " + hid.joinToString("  ·  "), color = Color(0xFF8A8A99))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
 }

@@ -85,6 +85,7 @@ object Models {
                 Downloader.fetch(sp.textUrl, VisionStore.text(ctx, sp), "Visual AI: text model (${sp.label})", onStatus) &&
                 Downloader.fetch(sp.visionUrl, VisionStore.vision(ctx, sp), "Visual AI: picture model (${sp.label})", onStatus)
         }
+        if (ok && Config.vision(ctx) && VisionStore.ready(ctx) && !Vision.vocabReady(ctx)) Vision.buildVocab(ctx, onStatus)
         return ok
     }
 }

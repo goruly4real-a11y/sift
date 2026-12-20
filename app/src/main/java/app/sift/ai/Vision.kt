@@ -25,7 +25,8 @@ import kotlin.math.sqrt
 
 data class VisionResult(
     val folder: String, val caption: String, val tags: List<String>, val also: List<String> = emptyList(),
-    val embedding: FloatArray? = null, val masses: Map<String, Float> = emptyMap()
+    val embedding: FloatArray? = null, val masses: Map<String, Float> = emptyMap(),
+    val vocabFull: FloatArray? = null, val vocabCenter: FloatArray? = null, val facts: List<String> = emptyList()
 )
 
 /** One CLIP-style model: where to get it and how its pictures must be prepared. */
@@ -54,6 +55,8 @@ object VisionStore {
     fun text(c: Context, s: ClipSpec = spec(c)) = File(dir(c), "${s.prefix}-text.onnx")
     fun tokenizer(c: Context, s: ClipSpec = spec(c)) = File(dir(c), "${s.prefix}-tokenizer.json")
     fun labelCache(c: Context, s: ClipSpec = spec(c)) = File(dir(c), "${s.prefix}-labels.bin")
+    fun vocabCache(c: Context, s: ClipSpec = spec(c)) = File(dir(c), "${s.prefix}-vocab.bin")
+    fun statsFile(c: Context, s: ClipSpec = spec(c)) = File(dir(c), "${s.prefix}-vstats.bin")
 
     private fun has(c: Context, s: ClipSpec) = vision(c, s).exists() && text(c, s).exists() && tokenizer(c, s).exists()
     fun wantedReady(c: Context) = has(c, wanted(c))
@@ -62,13 +65,13 @@ object VisionStore {
     fun spec(c: Context): ClipSpec { val w = wanted(c); return if (has(c, w)) w else if (has(c, other(w))) other(w) else w }
     fun ready(c: Context) = has(c, spec(c))
 
-    fun allFiles(c: Context) = listOf(STANDARD, BETTER).flatMap { listOf(vision(c, it), text(c, it), tokenizer(c, it), labelCache(c, it)) } +
+    fun allFiles(c: Context) = listOf(STANDARD, BETTER).flatMap { listOf(vision(c, it), text(c, it), tokenizer(c, it), labelCache(c, it), vocabCache(c, it), statsFile(c, it)) } +
         OLD.map { File(dir(c), it) }
 
     /** Frees old experiment files, and the model you are not using once the one you picked is installed. */
     fun deleteUnused(c: Context): Long {
         val victims = ArrayList<File>(OLD.flatMap { listOf(File(dir(c), it), File(dir(c), "$it.part")) })
-        if (wantedReady(c)) { val o = other(wanted(c)); victims += listOf(vision(c, o), text(c, o), tokenizer(c, o), labelCache(c, o)) }
+        if (wantedReady(c)) { val o = other(wanted(c)); victims += listOf(vision(c, o), text(c, o), tokenizer(c, o), labelCache(c, o), vocabCache(c, o), statsFile(c, o)) }
         var bytes = 0L
         victims.forEach { if (it.exists()) { bytes += it.length(); it.delete() } }
         return bytes / 1_000_000
@@ -93,6 +96,14 @@ object Vision {
     private var tokenizer: ClipTokenizer? = null
     private var labelVecs: Array<FloatArray>? = null
     private var loadedSpec: ClipSpec? = null
+    private var vocab: Array<FloatArray>? = null
+    @Volatile var vocabStatus: String = ""
+    private var appCtx: Context? = null
+    private var vMean: FloatArray? = null
+    private var vM2: FloatArray? = null
+    private var vCount = 0
+    private var vDirty = 0
+    private var vSpec: ClipSpec? = null
 
     fun status(ctx: Context): String {
         val sp = VisionStore.spec(ctx)
@@ -102,7 +113,7 @@ object Vision {
             !VisionStore.ready(ctx) -> "waiting: model not downloaded yet"
             !Guard.enabled(ctx, "clip") -> "SWITCHED OFF after a crash: tap Re-enable AI"
             lastError.isNotBlank() -> "ready, but: $lastError"
-            else -> "ready ✓ ${sp.label}$note"
+            else -> "ready ✓ ${sp.label}$note" + (if (vocabStatus.isNotBlank()) "\n$vocabStatus" else if (!vocabReady(ctx)) "\n(tag vocabulary not built yet: it builds once, in the background)" else "")
         }
     }
 
@@ -138,7 +149,8 @@ object Vision {
     private fun closeSessions() {
         try { visionSession?.close() } catch (_: Exception) {}
         try { textSession?.close() } catch (_: Exception) {}
-        visionSession = null; textSession = null; tokenizer = null; labelVecs = null; loadedSpec = null
+        saveStats()
+        visionSession = null; textSession = null; tokenizer = null; labelVecs = null; loadedSpec = null; vocab = null
     }
 
     private fun ensure(ctx: Context) = synchronized(lock) {
@@ -152,6 +164,9 @@ object Vision {
         if (tokenizer == null) tokenizer = ClipTokenizer(VisionStore.tokenizer(ctx, spec).readText())
         loadedSpec = spec
         if (labelVecs == null) labelVecs = loadOrBuildLabels(ctx, spec)
+        appCtx = ctx.applicationContext
+        if (vocab == null) vocab = readVocab(spec)
+        loadStats(spec)
     }
 
     // ---------- vectors stored in the database carry the model id, so vectors of different models are never compared
@@ -296,9 +311,17 @@ object Vision {
                 val tags = topLabels.flatMap { it.tags }.distinct().take(8)
                 val caption = "Looks like: " + topLabels.take(2).joinToString(", ") { it.tags.first() }
                 lastError = ""
-                if (best.key.isBlank() || best.value < 0.30f) VisionResult("", caption, tags, emptyList(), emb, mass)
+                // the same picture scored against ~600 everyday concepts: once as a whole, once looking only at the middle
+                val voc = vocab
+                var vFull: FloatArray? = null; var vCenter: FloatArray? = null
+                if (voc != null) {
+                    vFull = FloatArray(voc.size) { dot(emb, voc[it]) * 100f }
+                    encodeCenter(bmp)?.let { ce -> vCenter = FloatArray(voc.size) { dot(ce, voc[it]) * 100f } }
+                }
+                val fx = facts(bmp)
+                if (best.key.isBlank() || best.value < 0.30f) VisionResult("", caption, tags, emptyList(), emb, mass, vFull, vCenter, fx)
                 else VisionResult(best.key, caption, tags,
-                    ranked.drop(1).filter { it.key.isNotBlank() && it.value >= 0.20f }.take(1).map { it.key }, emb, mass)
+                    ranked.drop(1).filter { it.key.isNotBlank() && it.value >= 0.20f }.take(1).map { it.key }, emb, mass, vFull, vCenter, fx)
             }
         } catch (e: Throwable) { fail(e) }
     }
@@ -345,12 +368,139 @@ object Vision {
             step("open models + descriptions") { ensure(ctx); "ok, ${ClipLabels.all.size} descriptions ready" }
             step("tokenizer") { tokenizer!!.encode("a photo of a dog").take(8).toString() }
             step("text encoder") { "vector of ${encodeTexts(listOf("a dog")).first().size} numbers" }
+            step("tag vocabulary") { if (vocabReady(ctx)) "ready, ${ClipVocab.size} concepts" else "not built yet (builds once in the background)" }
             step("picture encoder") {
                 val b = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888); b.eraseColor(Color.GRAY)
                 val v = encodeImage(b); b.recycle(); "vector of ${v?.size} numbers"
             }
         }
         sb.toString()
+    }
+
+    fun vocabReady(ctx: Context): Boolean = VisionStore.vocabCache(ctx).let { it.exists() && it.length() == 8L + ClipVocab.size * 512L * 4L }
+
+    private fun readVocab(spec: ClipSpec): Array<FloatArray>? {
+        val ctx = appCtx ?: return null
+        val f = VisionStore.vocabCache(ctx, spec); val n = ClipVocab.size
+        return try {
+            if (f.exists() && f.length() == 8L + n * 512L * 4L) DataInputStream(f.inputStream().buffered()).use { d ->
+                if (d.readInt() == ClipVocab.VERSION && d.readInt() == n) Array(n) { FloatArray(512) { d.readFloat() } } else null
+            } else null
+        } catch (_: Exception) { null }
+    }
+
+    /** One time: turns every vocabulary word into a vector (minutes on a phone), then it is cached. */
+    suspend fun buildVocab(ctx: Context, onStatus: (String) -> Unit): Boolean = withContext(Dispatchers.Default) {
+        if (initFailed) return@withContext false
+        try {
+            Guard.run(ctx, "clip") {
+                ensure(ctx)
+                if (vocab != null) return@run true
+                val prompts = ClipVocab.entries.map { it.prompt }
+                val out = ArrayList<FloatArray>()
+                for ((i, chunk) in prompts.chunked(16).withIndex()) {
+                    out += encodeTexts(chunk).toList()
+                    val msg = "Learning the visual vocabulary (one time)… ${minOf((i + 1) * 16, prompts.size)} / ${prompts.size}"
+                    vocabStatus = msg; onStatus(msg)
+                }
+                try {
+                    DataOutputStream(VisionStore.vocabCache(ctx).outputStream().buffered()).use { d ->
+                        d.writeInt(ClipVocab.VERSION); d.writeInt(out.size); out.forEach { v -> v.forEach { x -> d.writeFloat(x) } }
+                    }
+                } catch (_: Exception) {}
+                vocab = out.toTypedArray(); vocabStatus = ""
+                true
+            }
+        } catch (e: Throwable) { vocabStatus = ""; fail(e); false }
+    }
+
+    // ---- how unusual is each concept for THIS picture compared with your whole library (running mean / variance)
+    private fun loadStats(spec: ClipSpec) {
+        val ctx = appCtx ?: return
+        if (vSpec === spec && vMean != null) return
+        vSpec = spec; vMean = null; vM2 = null; vCount = 0
+        val f = VisionStore.statsFile(ctx, spec); val n = ClipVocab.size
+        try {
+            if (f.exists() && f.length() == 4L + 2L * n * 4L) DataInputStream(f.inputStream().buffered()).use { d ->
+                val c = d.readInt(); val m = FloatArray(n) { d.readFloat() }; val s2 = FloatArray(n) { d.readFloat() }
+                vCount = c; vMean = m; vM2 = s2
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun saveStats() {
+        val ctx = appCtx ?: return; val sp = vSpec ?: return; val m = vMean ?: return; val s2 = vM2 ?: return
+        try {
+            DataOutputStream(VisionStore.statsFile(ctx, sp).outputStream().buffered()).use { d ->
+                d.writeInt(vCount); m.forEach { d.writeFloat(it) }; s2.forEach { d.writeFloat(it) }
+            }
+        } catch (_: Exception) {}
+        vDirty = 0
+    }
+
+    fun distinctiveness(x: FloatArray): FloatArray? {
+        val m = vMean; val s2 = vM2
+        if (m == null || s2 == null || vCount < 30 || m.size != x.size) return null
+        return FloatArray(x.size) { i -> (x[i] - m[i]) / sqrt(s2[i] / (vCount - 1) + 1e-3f) }
+    }
+
+    fun record(x: FloatArray) = synchronized(lock) {
+        if (vMean == null || vMean!!.size != x.size) { vMean = FloatArray(x.size); vM2 = FloatArray(x.size); vCount = 0 }
+        val m = vMean!!; val s2 = vM2!!
+        vCount++
+        for (i in x.indices) { val d = x[i] - m[i]; m[i] += d / vCount; s2[i] += d * (x[i] - m[i]) }
+        vDirty++
+        if (vDirty >= 25) saveStats()
+    }
+
+    private fun encodeOne(b: Bitmap): FloatArray? {
+        val spec = loadedSpec!!; val e = env!!; val vs = visionSession!!
+        val name = vs.inputNames.firstOrNull { it.contains("pixel") } ?: vs.inputNames.first()
+        val t = OnnxTensor.createTensor(e, FloatBuffer.wrap(pixels(b, spec)), longArrayOf(1, 3, spec.size.toLong(), spec.size.toLong()))
+        try {
+            val res = vs.run(mapOf(name to t))
+            try { return embeds(res)?.get(0)?.let { normalize(it) } } finally { res.close() }
+        } finally { t.close() }
+    }
+
+    /** The middle 60% of the picture: what the photographer was pointing at. */
+    private fun encodeCenter(bmp: Bitmap): FloatArray? {
+        val s = (minOf(bmp.width, bmp.height) * 0.6f).toInt().coerceAtLeast(16)
+        val c = Bitmap.createBitmap(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s)
+        return try { encodeOne(c) } finally { if (c !== bmp) c.recycle() }
+    }
+
+    /** Dominant colours, lightness and shape of the picture. */
+    private fun facts(bmp: Bitmap): List<String> {
+        val sm = Bitmap.createScaledBitmap(bmp, 24, 24, true)
+        val px = IntArray(576); sm.getPixels(px, 0, 24, 0, 0, 24, 24); if (sm !== bmp) sm.recycle()
+        val counts = HashMap<String, Int>(); var lum = 0.0
+        val hsv = FloatArray(3)
+        for (p in px) {
+            val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+            lum += 0.299 * r + 0.587 * g + 0.114 * b
+            Color.RGBToHSV(r, g, b, hsv)
+            val name = when {
+                hsv[2] < 0.15f -> "black"
+                hsv[1] < 0.12f -> if (hsv[2] > 0.85f) "white" else "gray"
+                hsv[0] < 15f || hsv[0] >= 345f -> "red"
+                hsv[0] < 40f -> if (hsv[2] < 0.55f) "brown" else "orange"
+                hsv[0] < 70f -> "yellow"
+                hsv[0] < 165f -> "green"
+                hsv[0] < 200f -> "teal"
+                hsv[0] < 260f -> "blue"
+                hsv[0] < 290f -> "purple"
+                else -> "pink"
+            }
+            counts[name] = (counts[name] ?: 0) + 1
+        }
+        val out = ArrayList<String>()
+        counts.entries.sortedByDescending { it.value }.filter { it.value >= 58 }.take(3).forEach { out += "${it.key} tones"; out += it.key }
+        val avg = lum / px.size
+        out += if (avg < 70) "dark image" else if (avg > 185) "bright image" else "balanced lighting"
+        val ar = bmp.width.toFloat() / bmp.height
+        out += if (ar < 0.7f) "tall format" else if (ar > 1.4f) "wide format" else "square-ish format"
+        return out
     }
 
     fun embedText(ctx: Context, query: String): FloatArray? = if (initFailed) null else try {

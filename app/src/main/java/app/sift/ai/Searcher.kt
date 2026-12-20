@@ -26,10 +26,22 @@ class Searcher(private val ctx: Context) {
             return { (it - m) / sd }
         }
         val zt = z(text); val zp = z(pic.filterNotNull().ifEmpty { listOf(0f) })
+        // which dictionary tags match the words of the query (exact word or contained in a longer tag)
+        val matchIds = HashSet<Int>()
+        if (words.isNotEmpty()) dao.allTags().forEach { t -> if (words.any { w -> t.tag == w || t.tag.contains(w) }) matchIds.add(t.id) }
         items.indices.map { i ->
             val item = items[i]
             val hay = "${item.folder} ${item.summary} ${item.tags} ${item.extractedText} ${item.name}".lowercase()
-            val score = zt(text[i]) * 0.7f + (pic[i]?.let { zp(it) * 1.0f } ?: 0f) +
+            var tagScore = 0f
+            val blob = item.tagBlob
+            if (blob != null && matchIds.isNotEmpty()) TagCodec.decode(blob)?.let { (vis, hid) ->
+                for (g in vis.indices) {
+                    val gw = 1f - g * 0.08f
+                    vis[g].forEach { id -> if (id in matchIds) tagScore += 0.5f * gw }
+                    hid[g].forEach { id -> if (id in matchIds) tagScore += 0.18f * gw }
+                }
+            }
+            val score = minOf(tagScore, 3f) + zt(text[i]) * 0.7f + (pic[i]?.let { zp(it) * 1.0f } ?: 0f) +
                 words.count { hay.contains(it) } * 0.3f + words.count { item.tags.contains(it) } * 0.5f
             item to score
         }.sortedByDescending { it.second }.take(k).map { it.first }

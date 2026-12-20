@@ -13,6 +13,7 @@ import app.sift.Config
 import app.sift.ai.*
 import app.sift.data.*
 import app.sift.extract.Docs
+import app.sift.extract.Rich
 import app.sift.extract.Extractors
 import app.sift.extract.SherpaTranscriber
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ class Pipeline(private val ctx: Context) {
         // what you taught it by filing pictures by hand (kept across Re-sort)
         val lessons: List<Pair<String, FloatArray>> =
             if (useVision) dao.lessons().mapNotNull { l -> Vision.unpack(ctx, l.visual)?.let { l.folder to it } } else emptyList()
+        val dict = TagDict(dao); dict.load()
+        if (useVision && !Vision.vocabReady(ctx)) Vision.buildVocab(ctx) { }      // one time, slow on the first run
         var done = 0
         try {
             for (c in scan(limit)) {
@@ -61,9 +64,9 @@ class Pipeline(private val ctx: Context) {
                 val t0 = System.nanoTime()
 
                 // ---- 1) read the item: text, labels, a frame or page to look at
-                var text = ""; var transcript = ""; var frame: Bitmap? = null
+                var text = ""; var transcript = ""; var frame: Bitmap? = null; var rich: Rich? = null
                 when (c.type) {
-                    "image" -> text = Extractors.image(ctx, c.uri)
+                    "image" -> { val r = Extractors.imageRich(ctx, c.uri); rich = r; text = r.text }
                     "video" -> { text = Extractors.video(ctx, c.uri); if (useVision) frame = Extractors.videoFrame(ctx, c.uri) }
                     "audio" -> { transcript = Extractors.audio(ctx, c.uri); text = (Extractors.audioMeta(ctx, c.uri) + "\n" + transcript).trim() }
                     else -> { val d = Docs.read(ctx, c.uri, c.name, c.mime); frame = d.page; text = if (d.page != null) Extractors.ocrOf(d.page) else d.text }
@@ -121,11 +124,25 @@ class Pipeline(private val ctx: Context) {
                 val links = v.also.filter { it != v.folder && it != "Unsorted" }.distinct()
                 val t2 = System.nanoTime()
 
+                // ---- up to 150 tags (100 visible + 50 hidden) in 9 groups, packed into a few hundred bytes
+                val tagBlob: ByteArray? = try {
+                    val full = clip?.vocabFull
+                    val input = TagInput(folder = v.folder, clipTags = clip?.tags ?: emptyList(), vocabFull = full, vocabCenter = clip?.vocabCenter,
+                        distinct = full?.let { Vision.distinctiveness(it) }, ocrBlocks = rich?.blocks ?: emptyList(), rawText = ev.body,
+                        mlLabels = rich?.labels ?: ev.labels.map { it to 0.6f }, facts = clip?.facts ?: emptyList(), name = c.name, path = c.path,
+                        ts = c.ts, width = rich?.w ?: 0, height = rich?.h ?: 0, type = c.type, privateDoc = v.folder == "Documents & IDs")
+                    val (vis, hid) = TagEngine.build(input)
+                    if (full != null) Vision.record(full)
+                    val blob = TagCodec.encode(dict.ids(vis), dict.ids(hid))
+                    dict.flush()
+                    blob
+                } catch (_: Exception) { null }
+
                 val out = if (Config.mirror(ctx) && v.folder != "Documents & IDs") copyInto(c, v.folder) else null   // IDs never leave the app
                 val newId = dao.insert(MediaItem(sourceUri = c.uri.toString(), type = c.type, name = c.name, folder = v.folder,
                     summary = v.summary, tags = v.tags.joinToString(","),
                     extractedText = if (v.folder == "Documents & IDs") "" else text.take(2000),
-                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.let { Vision.pack(ctx, it) }, takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
+                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.let { Vision.pack(ctx, it) }, tagBlob = tagBlob, takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
                     links = links.joinToString(",")))
                 if (seriesId != null && newId > 0) m.forEach { n ->
                     dao.setSeries(n.id, seriesId, seriesTitle)
