@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
         var viewingList by remember { mutableStateOf(listOf<app.sift.data.ItemRow>()) }
         LaunchedEffect(version) { rows = dao.rows() }
         val viewing = rows.firstOrNull { it.id == viewingId }
+        val pending = rows.count { !it.reviewed && (it.confidence < 0.7f || it.folder == "Unsorted") }
 
         if (viewing != null) {
             val alive = rows.associateBy { it.id }
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
         }
         Scaffold(bottomBar = {
             NavigationBar {
-                listOf("📚" to "Library", "✨" to Config.ASSISTANT, "⚙️" to "Setup").forEachIndexed { i, (ic, label) ->
+                listOf("📚" to "Library", "🔍" to (if (pending > 0) "Review ($pending)" else "Review"), "✨" to Config.ASSISTANT, "⚙️" to "Setup").forEachIndexed { i, (ic, label) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(ic) }, label = { Text(label) })
                 }
             }
@@ -84,7 +85,8 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (tab) {
                     0 -> LibraryScreen(rows, { r, list -> viewingId = r.id; viewingList = list }, { old, new -> scope.launch { ItemOps.renameFolder(this@MainActivity, old, new); version++ } })
-                    1 -> AssistantScreen(rows) { viewingId = it.id; viewingList = listOf(it) }
+                    1 -> ReviewScreen(rows, { r, list -> viewingId = r.id; viewingList = list }) { version++ }
+                    2 -> AssistantScreen(rows) { viewingId = it.id; viewingList = listOf(it) }
                     else -> SetupScreen(rows.size) { version++ }
                 }
             }
@@ -248,6 +250,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { Text("Delete") } },
                 dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
+            Text("Works fully offline: after the one-time model download, sorting, search, Echo and review need no internet.", style = MaterialTheme.typography.bodySmall)
             Text("Automatic organizing also runs in the background while the phone is charging and idle.",
                 style = MaterialTheme.typography.bodySmall)
         }

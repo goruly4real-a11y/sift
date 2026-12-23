@@ -71,6 +71,7 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
         }
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.summary, color = Color.White)
+            Text("Confidence: ${(item.confidence * 100).toInt()}%" + (if (item.reviewed) "  ·  confirmed by you ✓" else ""), color = Color(0xFF8A8A99))
             Text("📁 ${item.folder}" + (if (item.linkList().isNotEmpty()) "  ·  also in: ${item.linkList().joinToString(", ")}" else "") + (item.seriesTitle?.let { "   ▤ Set: $it" } ?: ""), color = Color(0xFFAAAAAA))
             val idx = siblings.indexOfFirst { it.id == item.id }
             if (siblings.size > 1 && idx >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -89,6 +90,7 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
                 TextButton(onClick = { dialog = "rename" }) { Text("Rename") }
                 TextButton(onClick = { dialog = "tags" }) { Text("Tags") }
                 TextButton(onClick = { dialog = "alltags" }) { Text("All tags") }
+                if (!item.reviewed) TextButton(onClick = { scope.launch { ItemOps.confirm(ctx, item.id); onChanged() } }) { Text("✓ Confirm") }
                 TextButton(onClick = { dialog = "delete" }) { Text("Remove", color = Color(0xFFFF6B6B)) }
             }
         }

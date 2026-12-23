@@ -25,6 +25,9 @@ data class MediaItem(
     val links: String = "",
     val visual: ByteArray? = null,   // CLIP image vector: lets you search pictures by describing them
     val tagBlob: ByteArray? = null,  // up to 150 tags in 9 groups (100 visible + 50 hidden), packed by TagCodec
+    val confidence: Float = 1f,      // 0..1: how sure the app was about the folder
+    val reviewed: Boolean = false,   // you confirmed or fixed it yourself
+    val alts: String = "",            // runner-up folders, "Folder:0.31|Other:0.22"
         // extra folders this item ALSO appears in (one file, several folders)
     val processedAt: Long = System.currentTimeMillis()
 )
@@ -33,10 +36,14 @@ data class MediaItem(
 data class ItemRow(
     val id: Long, val sourceUri: String, val type: String, val name: String,
     val folder: String, val summary: String, val tags: String, val outputUri: String?,
-    val takenAt: Long, val seriesId: Long?, val seriesTitle: String?, val links: String
+    val takenAt: Long, val seriesId: Long?, val seriesTitle: String?, val links: String,
+    val confidence: Float, val reviewed: Boolean, val alts: String
 ) {
     val uri: String get() = outputUri ?: sourceUri
     fun tagList(): List<String> = tags.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    fun altList(): List<Pair<String, Float>> = alts.split('|').filter { it.contains(':') }.mapNotNull { a ->
+        a.substringAfterLast(':').toFloatOrNull()?.let { a.substringBeforeLast(':') to it }
+    }
     fun linkList(): List<String> = links.split(',').map { it.trim() }.filter { it.isNotBlank() }
     fun inFolder(f: String): Boolean = folder == f || f in linkList()
 }
@@ -58,6 +65,7 @@ data class TagEntry(@PrimaryKey val id: Int, val tag: String)
 
 @Dao
 interface MediaDao {
+    @Query("UPDATE media SET reviewed = 1, confidence = 1.0 WHERE id = :id") suspend fun markReviewed(id: Long)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertTags(t: List<TagEntry>)
     @Query("SELECT * FROM tagdict") suspend fun allTags(): List<TagEntry>
     @Query("SELECT * FROM tagdict WHERE id IN (:ids)") suspend fun tagsByIds(ids: List<Int>): List<TagEntry>
@@ -71,7 +79,7 @@ interface MediaDao {
     @Query("UPDATE media SET links = :l WHERE id = :id") suspend fun updateLinks(id: Long, l: String)
     @Query("SELECT * FROM media WHERE deleted = 0") suspend fun all(): List<MediaItem>
     @Query("SELECT * FROM media WHERE id = :id") suspend fun get(id: Long): MediaItem?
-    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri, takenAt, seriesId, seriesTitle, links FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
+    @Query("SELECT id, sourceUri, type, name, folder, summary, tags, outputUri, takenAt, seriesId, seriesTitle, links, confidence, reviewed, alts FROM media WHERE deleted = 0 ORDER BY processedAt DESC")
     suspend fun rows(): List<ItemRow>
     @Query("SELECT id FROM media WHERE folder = :f AND deleted = 0") suspend fun idsIn(f: String): List<Long>
     @Query("SELECT folder, COUNT(*) AS n FROM media WHERE deleted = 0 GROUP BY folder ORDER BY n DESC") suspend fun folders(): List<FolderCount>
@@ -89,14 +97,14 @@ interface MediaDao {
     @Query("UPDATE media SET deleted = 1 WHERE id = :id") suspend fun softDelete(id: Long)
 }
 
-@Database(entities = [MediaItem::class, Lesson::class, TagEntry::class], version = 7, exportSchema = false)
+@Database(entities = [MediaItem::class, Lesson::class, TagEntry::class], version = 8, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): MediaDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "sift.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).fallbackToDestructiveMigration().build().also { inst = it }
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).fallbackToDestructiveMigration().build().also { inst = it }
         }
     }
 }
@@ -115,6 +123,14 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
 
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE media ADD COLUMN visual BLOB") }
+}
+
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE media ADD COLUMN confidence REAL NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE media ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE media ADD COLUMN alts TEXT NOT NULL DEFAULT ''")
+    }
 }
 
 val MIGRATION_6_7 = object : Migration(6, 7) {

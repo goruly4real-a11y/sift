@@ -94,15 +94,16 @@ class Pipeline(private val ctx: Context) {
                     c.type == "audio" && transcript.length < 20 -> Verdict("Music & Songs", text.ifBlank { c.name }.replace('\n', ' ').take(90), emptyList())
                     else -> rt.route(c.type, text, c.name, textOnly = useVision && !strongText)    // no text: only ID / code / payment rules
                 }
-                if (decided == null && clip != null && clip.folder.isNotBlank()) decided = Verdict(clip.folder, clip.caption, clip.tags, clip.also)
+                if (decided == null && clip != null && clip.folder.isNotBlank()) decided = Verdict(clip.folder, clip.caption, clip.tags, clip.also, clip.conf, clip.alts)
                 if (decided == null) decided = rt.route(c.type, text, c.name)                  // fallback: rules + meaning match
                 frame?.recycle()
                 val llmText = ev.body.take(350) + if (ev.labels.isNotEmpty()) "\n[Visual] " + ev.labels.joinToString(", ") else ""
                 var v: Verdict = decided
                     ?: if (ev.body.length >= 40 && ready) classifier.classify(c.type, c.name, llmText, view)
-                        .let { r -> if (rt.supported(r, text)) r else r.copy(folder = "Unsorted") }
-                    else Verdict("Unsorted", ev.body.ifBlank { c.name }.take(90), Classifier.cleanTags(ev.labels.take(3), ""))
+                        .let { r -> if (rt.supported(r, text)) r.copy(conf = 0.55f) else r.copy(folder = "Unsorted", conf = 0f) }
+                    else Verdict("Unsorted", ev.body.ifBlank { c.name }.take(90), Classifier.cleanTags(ev.labels.take(3), ""), emptyList(), 0f)
 
+                if (v.alts.isEmpty() && clip != null) v = v.copy(alts = clip.alts)          // runner-up folders for the review screen
                 // ---- 3) tags that fit THIS kind of content
                 v = v.copy(tags = Tagger.forItem(v.folder, ev, c.name, v.tags))
                 val vec = emb.embed("${v.folder}. ${v.summary}. ${v.tags.joinToString(" ")}. $text".take(1500))
@@ -112,7 +113,7 @@ class Pipeline(private val ctx: Context) {
                 var seriesId: Long? = null; var seriesTitle: String? = null
                 if (m.isNotEmpty()) {
                     if (v.folder == "Unsorted") m.map { it.folder }.filter { it != "Unsorted" }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-                        ?.let { v = v.copy(folder = it) }
+                        ?.let { v = v.copy(folder = it, conf = 0.6f) }
                     val sids = m.mapNotNull { it.seriesId }.distinct()
                     seriesId = sids.minOrNull() ?: m.minOf { it.id }
                     seriesTitle = m.firstNotNullOfOrNull { it.seriesTitle } ?: v.tags.take(3).joinToString(" · ").ifBlank { v.folder }
@@ -142,7 +143,8 @@ class Pipeline(private val ctx: Context) {
                 val newId = dao.insert(MediaItem(sourceUri = c.uri.toString(), type = c.type, name = c.name, folder = v.folder,
                     summary = v.summary, tags = v.tags.joinToString(","),
                     extractedText = if (v.folder == "Documents & IDs") "" else text.take(2000),
-                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.let { Vision.pack(ctx, it) }, tagBlob = tagBlob, takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
+                    outputUri = out?.toString(), embedding = vec.toBlob(), visual = clip?.embedding?.let { Vision.pack(ctx, it) }, tagBlob = tagBlob, confidence = v.conf.coerceIn(0f, 1f),
+                    alts = v.alts.joinToString("|") { "${it.first}:${(Math.round(it.second * 100) / 100.0)}" }, takenAt = c.ts, seriesId = seriesId, seriesTitle = seriesTitle,
                     links = links.joinToString(",")))
                 if (seriesId != null && newId > 0) m.forEach { n ->
                     dao.setSeries(n.id, seriesId, seriesTitle)

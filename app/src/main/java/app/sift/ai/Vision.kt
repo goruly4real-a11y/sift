@@ -26,7 +26,8 @@ import kotlin.math.sqrt
 data class VisionResult(
     val folder: String, val caption: String, val tags: List<String>, val also: List<String> = emptyList(),
     val embedding: FloatArray? = null, val masses: Map<String, Float> = emptyMap(),
-    val vocabFull: FloatArray? = null, val vocabCenter: FloatArray? = null, val facts: List<String> = emptyList()
+    val vocabFull: FloatArray? = null, val vocabCenter: FloatArray? = null, val facts: List<String> = emptyList(),
+    val conf: Float = 0f, val alts: List<Pair<String, Float>> = emptyList()
 )
 
 /** One CLIP-style model: where to get it and how its pictures must be prepared. */
@@ -319,9 +320,10 @@ object Vision {
                     encodeCenter(bmp)?.let { ce -> vCenter = FloatArray(voc.size) { dot(ce, voc[it]) * 100f } }
                 }
                 val fx = facts(bmp)
-                if (best.key.isBlank() || best.value < 0.30f) VisionResult("", caption, tags, emptyList(), emb, mass, vFull, vCenter, fx)
+                val alts = ranked.drop(1).filter { it.key.isNotBlank() }.take(3).map { it.key to it.value }
+                if (best.key.isBlank() || best.value < 0.30f) VisionResult("", caption, tags, emptyList(), emb, mass, vFull, vCenter, fx, best.value, alts)
                 else VisionResult(best.key, caption, tags,
-                    ranked.drop(1).filter { it.key.isNotBlank() && it.value >= 0.20f }.take(1).map { it.key }, emb, mass, vFull, vCenter, fx)
+                    ranked.drop(1).filter { it.key.isNotBlank() && it.value >= 0.20f }.take(1).map { it.key }, emb, mass, vFull, vCenter, fx, best.value, alts)
             }
         } catch (e: Throwable) { fail(e) }
     }
@@ -348,8 +350,11 @@ object Vision {
         val best = knn.maxByOrNull { it.value }!!
         fun score(f: String) = (r.masses[f] ?: 0f) + 1.5f * (knn[f] ?: 0f)
         if (best.key != r.folder && score(best.key) > (if (r.folder.isBlank()) 0f else score(r.folder)))
-            return r.copy(folder = best.key, also = listOfNotNull(r.folder.takeIf { it.isNotBlank() }))
-        return r
+            return r.copy(folder = best.key, also = listOfNotNull(r.folder.takeIf { it.isNotBlank() }),
+                conf = minOf(1f, 0.5f + 0.3f * best.value),                      // your earlier choices disagree with the model: medium confidence
+                alts = (listOfNotNull(r.folder.takeIf { it.isNotBlank() }?.let { it to r.conf }) + r.alts).take(3))
+        val agree = knn[r.folder] ?: 0f                                            // your earlier choices agree: more confident
+        return if (agree > 0f) r.copy(conf = minOf(1f, r.conf + 0.25f * agree)) else r
     }
 
     /** One tap from Setup: runs every step on its own and reports exactly which one fails. */

@@ -62,8 +62,13 @@ object ItemOps {
     }
 
     /** A move made by YOU: also teaches the app (nearest-neighbour memory of your choices). */
-    suspend fun userMove(ctx: Context, id: Long, folder: String) { move(ctx, id, folder); learn(ctx, id, Classifier.cleanFolder(folder)) }
-    suspend fun userAddLink(ctx: Context, id: Long, folder: String) { addLink(ctx, id, folder); learn(ctx, id, Classifier.cleanFolder(folder)) }
+    suspend fun userMove(ctx: Context, id: Long, folder: String) { move(ctx, id, folder); dao(ctx).markReviewed(id); learn(ctx, id, Classifier.cleanFolder(folder)) }
+    suspend fun userAddLink(ctx: Context, id: Long, folder: String) { addLink(ctx, id, folder); dao(ctx).markReviewed(id); learn(ctx, id, Classifier.cleanFolder(folder)) }
+    /** "Yes, that folder is right": marks it reviewed and teaches the app this picture belongs there. */
+    suspend fun confirm(ctx: Context, id: Long) {
+        val item = dao(ctx).get(id) ?: return
+        dao(ctx).markReviewed(id); learn(ctx, id, item.folder)
+    }
     suspend fun userMoveSeries(ctx: Context, seriesId: Long, folder: String) { dao(ctx).idsInSeries(seriesId).forEach { userMove(ctx, it, folder) } }
 
     private suspend fun learn(ctx: Context, id: Long, folder: String) {

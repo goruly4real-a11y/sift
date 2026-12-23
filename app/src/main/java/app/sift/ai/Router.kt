@@ -177,15 +177,16 @@ class Router(private val embedder: Embedder) {
     /** Fast, high-precision routing. Returns null when the evidence isn't clear -> caller falls back to the LLM or "Unsorted". */
     fun route(type: String, text: String, name: String = "", textOnly: Boolean = false): Verdict? {
         val ev = Evidence.parse(text); val b = ev.body.lowercase(); val l = ev.labels.toSet()
-        fun mk(folder: String, extra: List<String> = emptyList()): Verdict {
+        fun mk(folder: String, extra: List<String> = emptyList(), conf: Float = 0.85f): Verdict {
             val plat = if (Profiles.forFolder(folder).platform) Tagger.platform((name + " " + b).lowercase()).firstOrNull()?.let { "$it · " } ?: "" else ""
             val summary = when {
                 folder == "Documents & IDs" -> "Identity / official document"
                 ev.body.isNotBlank() -> plat + ev.body.replace('\n', ' ').take(90)
                 else -> "$folder: ${ev.labels.take(3).joinToString(", ")}"
             }
-            return Verdict(folder, summary.trim(), Classifier.cleanTags(extra, folder))
+            return Verdict(folder, summary.trim(), Classifier.cleanTags(extra, folder), emptyList(), conf)
         }
+        fun mkLow(f: String, e: List<String> = emptyList()) = mk(f, e, 0.6f)      // a stray photo label is weak evidence
         if (textOnly) {   // vision model decides everything except clear text-only categories
             if (b.length >= 8) {
                 if (hits(b, CODE) >= 2) return mk("Code & Terminal", listOf("code"))
@@ -209,11 +210,11 @@ class Router(private val embedder: Embedder) {
         }
         if (b.length < 25) {
             // people first: a selfie must never be filed under animals/food because of a stray label
-            if (l.count { it in PEOPLE } >= 2) return mk("People & Selfies")
-            if (l.any { it in ANIMAL }) return mk("Animals & Pets", listOf("animal"))
-            if (l.any { it in FOOD }) return mk("Recipes & Food", listOf("food"))
-            if (l.count { it in NATURE } >= 2) return mk("Nature & Scenery")
-            if (l.count { it in VEHICLE } >= 2) return mk("Cars & Vehicles")
+            if (l.count { it in PEOPLE } >= 2) return mkLow("People & Selfies")
+            if (l.any { it in ANIMAL }) return mkLow("Animals & Pets", listOf("animal"))
+            if (l.any { it in FOOD }) return mkLow("Recipes & Food", listOf("food"))
+            if (l.count { it in NATURE } >= 2) return mkLow("Nature & Scenery")
+            if (l.count { it in VEHICLE } >= 2) return mkLow("Cars & Vehicles")
         }
         if (topicVecs.isNotEmpty() && ev.all.length >= 3) {
             val q = embedder.embed(ev.all.take(400))
@@ -225,7 +226,7 @@ class Router(private val embedder: Embedder) {
             if (best >= Config.ROUTE_MIN) {
                 // a close runner-up means the item genuinely belongs in two folders: link it, don't copy it
                 val also = if (si >= 0 && second >= Config.ROUTE_MIN && second >= best - 0.08f) listOf(topicVecs[si].first.folder) else emptyList()
-                return mk(topicVecs[bi].first.folder).copy(also = also)
+                return mk(topicVecs[bi].first.folder).copy(also = also, conf = ((best - 0.5f) / 0.3f).coerceIn(0.5f, 0.95f))
             }
         }
         return null

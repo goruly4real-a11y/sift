@@ -2,7 +2,8 @@ package app.sift.ai
 
 import org.json.JSONObject
 
-data class Verdict(val folder: String, val summary: String, val tags: List<String>, val also: List<String> = emptyList())
+data class Verdict(val folder: String, val summary: String, val tags: List<String>, val also: List<String> = emptyList(),
+                   val conf: Float = 0.8f, val alts: List<Pair<String, Float>> = emptyList())
 
 class Classifier(private val gen: ((String) -> String)?) {
     companion object {
