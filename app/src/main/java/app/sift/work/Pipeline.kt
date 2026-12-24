@@ -56,6 +56,7 @@ class Pipeline(private val ctx: Context) {
         val lessons: List<Pair<String, FloatArray>> =
             if (useVision) dao.lessons().mapNotNull { l -> Vision.unpack(ctx, l.visual)?.let { l.folder to it } } else emptyList()
         val dict = TagDict(dao); dict.load()
+        val learned = if (useVision) Learner.train(lessons) { x -> Vision.zeroShotMasses(ctx, x) ?: emptyMap() } else null   // trained on your answers
         if (useVision && !Vision.vocabReady(ctx)) Vision.buildVocab(ctx) { }      // one time, slow on the first run
         var done = 0
         try {
@@ -84,7 +85,7 @@ class Pipeline(private val ctx: Context) {
                     "video" -> Vision.classifyBitmap(ctx, frame)
                     else -> null
                 } else null
-                val clip = rawClip?.let { Vision.refine(it, lessons) }
+                val clip = rawClip?.let { if (learned != null) Learner.apply(learned, it) else Vision.refine(it, lessons) }
                 if (useVision && (c.type == "image" || c.type == "video")) { if (clip != null) RunStats.visionOk++ else RunStats.visionFail++ }
                 val strongText = ev.body.length >= 40          // real words on screen: the text rules + meaning match are very accurate
                 var decided: Verdict? = when {

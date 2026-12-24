@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import app.sift.ai.ModelStore
 import app.sift.ai.Models
+import app.sift.ai.TagUpgrade
 import app.sift.ai.Vision
 import app.sift.ai.VisionStore
 import app.sift.extract.SpeechModel
@@ -67,7 +68,7 @@ class MainActivity : ComponentActivity() {
         var viewingList by remember { mutableStateOf(listOf<app.sift.data.ItemRow>()) }
         LaunchedEffect(version) { rows = dao.rows() }
         val viewing = rows.firstOrNull { it.id == viewingId }
-        val pending = rows.count { !it.reviewed && (it.confidence < 0.7f || it.folder == "Unsorted") }
+        val pending = rows.count { !it.reviewed && !it.later && (it.confidence < 0.7f || it.folder == "Unsorted") }
 
         if (viewing != null) {
             val alive = rows.associateBy { it.id }
@@ -235,6 +236,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { Text("Remove copies") } },
                 dismissButton = { TextButton(onClick = { confirmClean = false }) { Text("Cancel") } })
+            var taggedCount by remember { mutableStateOf(0) }
+            var tagging by remember { mutableStateOf(false) }
+            LaunchedEffect(count, tagging) { taggedCount = AppDb.get(this@MainActivity).dao().taggedCount() }
+            Text("Extended tags (up to 150 per picture): $taggedCount of $count items", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(enabled = !tagging && !running, onClick = {
+                tagging = true
+                scope.launch {
+                    val n = TagUpgrade.run(this@MainActivity)
+                    status = if (n > 0) "Added extended tags to $n pictures" else "Nothing to add (if pictures lack tags, the tag vocabulary may not be built yet: run Organize once)"
+                    tagging = false; onProgress()
+                }
+            }) { Text(if (tagging) "Adding tags…" else "Add extended tags to older pictures") }
             Text("Vision status: ${Vision.status(this@MainActivity)}", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E6BFF))
             Text("Last run: ${RunStats.summary(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)
             Text("Models on this phone: ${Models.sizesLabel(this@MainActivity)}", style = MaterialTheme.typography.bodySmall)

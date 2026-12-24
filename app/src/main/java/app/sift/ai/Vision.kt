@@ -508,6 +508,41 @@ object Vision {
         return out
     }
 
+    private var labelMem: Array<FloatArray>? = null
+    private var labelMemSpec = 0
+
+    private fun cachedLabelVecs(ctx: Context): Array<FloatArray>? {
+        val spec = VisionStore.spec(ctx)
+        labelMem?.let { if (labelMemSpec == spec.id) return it }
+        val f = VisionStore.labelCache(ctx, spec); val n = ClipLabels.all.size
+        val loaded: Array<FloatArray>? = try {
+            if (f.exists() && f.length() == 8L + n * 512L * 4L) DataInputStream(f.inputStream().buffered()).use { d ->
+                if (d.readInt() == ClipLabels.VERSION && d.readInt() == n) Array(n) { FloatArray(512) { d.readFloat() } } else null
+            } else null
+        } catch (_: Exception) { null }
+        if (loaded != null) { labelMem = loaded; labelMemSpec = spec.id }
+        return loaded
+    }
+
+    /** Folder probabilities of the plain visual AI, computed from a stored picture fingerprint. */
+    fun zeroShotMasses(ctx: Context, emb: FloatArray): Map<String, Float>? {
+        val labels = cachedLabelVecs(ctx) ?: return null
+        val logits = FloatArray(labels.size) { dot(emb, labels[it]) * 100f }
+        val top = logits.max()
+        val ex = FloatArray(logits.size) { exp(logits[it] - top) }
+        val sum = ex.sum()
+        val mass = HashMap<String, Float>()
+        for (i in ex.indices) { val f = ClipLabels.all[i].folder; if (f.isNotBlank()) mass[f] = (mass[f] ?: 0f) + ex[i] / sum }
+        return mass
+    }
+
+    fun cachedVocab(ctx: Context): Array<FloatArray>? = synchronized(lock) {
+        appCtx = ctx.applicationContext
+        val spec = VisionStore.spec(ctx)
+        loadStats(spec)
+        vocab ?: readVocab(spec)
+    }
+
     fun embedText(ctx: Context, query: String): FloatArray? = if (initFailed) null else try {
         Guard.run(ctx, "clip") { ensure(ctx); encodeTexts(listOf(query)).firstOrNull() }
     } catch (e: Throwable) { fail(e) }

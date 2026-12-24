@@ -69,6 +69,8 @@ object ItemOps {
         val item = dao(ctx).get(id) ?: return
         dao(ctx).markReviewed(id); learn(ctx, id, item.folder)
     }
+    suspend fun saveForLater(ctx: Context, id: Long) = dao(ctx).markLater(id)
+    suspend fun bringBackSaved(ctx: Context) = dao(ctx).clearLater()
     suspend fun userMoveSeries(ctx: Context, seriesId: Long, folder: String) { dao(ctx).idsInSeries(seriesId).forEach { userMove(ctx, it, folder) } }
 
     private suspend fun learn(ctx: Context, id: Long, folder: String) {

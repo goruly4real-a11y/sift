@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import app.sift.ai.TagCodec
 import app.sift.ai.TagGroups
@@ -72,6 +73,13 @@ fun Viewer(item: ItemRow, folders: List<String>, siblings: List<ItemRow>, onNavi
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.summary, color = Color.White)
             Text("Confidence: ${(item.confidence * 100).toInt()}%" + (if (item.reviewed) "  ·  confirmed by you ✓" else ""), color = Color(0xFF8A8A99))
+            val tagInfo by produceState<Pair<Int, Int>?>(null, item.id) {
+                value = withContext(Dispatchers.IO) {
+                    AppDb.get(ctx).dao().get(item.id)?.tagBlob?.let { b -> TagCodec.decode(b)?.let { (v, h) -> v.sumOf { it.size } to h.sumOf { it.size } } }
+                }
+            }
+            Text(tagInfo?.let { "🏷 ${it.first} visible + ${it.second} hidden tags  ›  tap to see all" } ?: "🏷 No extended tags yet (Setup → Add extended tags)",
+                color = Color(0xFF8E6BFF), modifier = Modifier.clickable { dialog = "alltags" })
             Text("📁 ${item.folder}" + (if (item.linkList().isNotEmpty()) "  ·  also in: ${item.linkList().joinToString(", ")}" else "") + (item.seriesTitle?.let { "   ▤ Set: $it" } ?: ""), color = Color(0xFFAAAAAA))
             val idx = siblings.indexOfFirst { it.id == item.id }
             if (siblings.size > 1 && idx >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
